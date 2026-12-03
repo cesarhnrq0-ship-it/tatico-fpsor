@@ -2,7 +2,7 @@
 // main.js — Cliente: renderização, controles FPS, HUD, menus e efeitos
 // =====================================================================
 import * as THREE from 'three';
-import { buildMap, SITES, inRect, groundHeight, isBlocked, PLAYER_RADIUS, STEP_HEIGHT, DYNAMIC, BARRIER_RECTS, makeBarrierMaterial } from './map.js';
+import { buildMap, SITES, SPAWN_ZONES, MAP_GRID, MAP_HALF, inRect, groundHeight, isBlocked, PLAYER_RADIUS, STEP_HEIGHT, DYNAMIC, BARRIER_RECTS, makeBarrierMaterial } from './map.js';
 import { WEAPONS, SHOP, itemInfo, buildWeaponModel } from './weapons.js';
 import { AGENTS, AGENT_LIST, agentOf } from './agents.js';
 import { RARITIES, SKINS, SKIN_BY_ID, skinLabel, skinCss, rollSkin, loadInventory, saveInventory } from './skins.js';
@@ -19,7 +19,7 @@ const audio = new AudioSys();
 // CONFIGURAÇÕES (salvas no navegador)
 // =====================================================================
 const SKEY = 'taticofps_settings';
-const DEFAULTS = { sens: 1.0, volume: 0.6, fov: 78, chColor: '#00ff88', chLen: 6, chGap: 4, chThick: 2, chDot: false, chOutline: true };
+const DEFAULTS = { quality: 'medio', showFps: false, sens: 1.0, volume: 0.6, fov: 78, chColor: '#00ff88', chLen: 6, chGap: 4, chThick: 2, chDot: false, chOutline: true };
 let settings = { ...DEFAULTS };
 try { settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SKEY) || '{}') }; } catch (_) { /* ignore */ }
 function saveSettings() { try { localStorage.setItem(SKEY, JSON.stringify(settings)); } catch (_) { /* ignore */ } }
@@ -37,17 +37,21 @@ function applySettings() {
   applyCrosshairTo($('crosshair-preview'));
   audio.setVolume(settings.volume);
   camera.fov = settings.fov; camera.updateProjectionMatrix();
+  if (typeof applyQuality === 'function' && world) applyQuality();
+  $('fps-counter').classList.toggle('hidden', !settings.showFps);
 }
 
 // =====================================================================
 // RENDERIZAÇÃO
 // =====================================================================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(settings.quality === 'baixo' ? 0.75 : settings.quality === 'alto' ? Math.min(window.devicePixelRatio, 1.5) : 1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 renderer.autoClear = false;
 $('game-container').appendChild(renderer.domElement);
 
@@ -65,6 +69,26 @@ vmLight.position.set(1, 2, 1);
 vmScene.add(vmLight);
 
 const world = buildMap(scene);
+
+// Qualidade gráfica: Baixo = sem sombras e resolução menor · Médio = sombras atualizadas a cada 2 quadros · Alto = tudo
+function applyQuality() {
+  const q = settings.quality;
+  renderer.setPixelRatio(q === 'baixo' ? 0.75 : q === 'alto' ? Math.min(window.devicePixelRatio, 1.5) : 1);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  const shadows = q !== 'baixo';
+  if (renderer.shadowMap.enabled !== shadows) {
+    renderer.shadowMap.enabled = shadows;
+    scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+  }
+  world.sun.castShadow = shadows;
+  const size = q === 'alto' ? 2048 : 1024;
+  if (world.sun.shadow.mapSize.x !== size) {
+    world.sun.shadow.mapSize.set(size, size);
+    if (world.sun.shadow.map) { world.sun.shadow.map.dispose(); world.sun.shadow.map = null; }
+  }
+  renderer.shadowMap.autoUpdate = q === 'alto';
+}
+applyQuality();
 
 // luz do clarão do disparo (presa na câmera)
 const muzzleLight = new THREE.PointLight(0xffc870, 0, 8, 2);
@@ -129,6 +153,22 @@ function makeNameSprite(name, color) {
   return s;
 }
 
+const revealMat = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ff2a3a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(32, 4); ctx.lineTo(60, 32); ctx.lineTo(32, 60); ctx.lineTo(4, 32); ctx.closePath(); ctx.fill(); ctx.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true });
+})();
+function isRevealed(pos) {
+  const t = now();
+  for (const r of G.reveals) {
+    if (t < r.until && Math.hypot(pos.x - r.x, pos.z - r.z) <= r.r) return true;
+  }
+  return false;
+}
+
 class RemotePlayer {
   constructor(id, name) {
     this.id = id; this.name = name; this.side = null; this.ally = false; this.alive = false;
@@ -166,6 +206,18 @@ class RemotePlayer {
     this.tag = null;
     this.group.visible = false;
     scene.add(this.group);
+    // marcador vermelho (aparece através das paredes quando o inimigo está revelado)
+    this.marker = new THREE.Sprite(revealMat);
+    this.marker.scale.set(0.6, 0.6, 1);
+    this.marker.renderOrder = 998;
+    this.marker.visible = false;
+    scene.add(this.marker);
+    this.deathT = -1;
+  }
+
+  die() {
+    this.alive = false;
+    this.deathT = 0;
   }
 
   setInfo(name, side, ally, alive, agent) {
@@ -210,6 +262,20 @@ class RemotePlayer {
 
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
+    // animação de queda ao morrer
+    if (!this.alive && this.deathT >= 0) {
+      this.deathT += dt;
+      this.group.rotation.x = -Math.min(1, this.deathT / 0.35) * Math.PI / 2;
+      this.group.position.y = this.pos.y + 0.15;
+      this.group.visible = this.deathT < 3.5 && !this.hiddenForSpec;
+      this.marker.visible = false;
+      return;
+    }
+    this.group.rotation.x = 0;
+    this.deathT = -1;
+    const rev = this.alive && !this.ally && isRevealed(this.pos);
+    this.marker.visible = rev;
+    if (rev) this.marker.position.set(this.pos.x, this.pos.y + 2.3 - this.crouch * 0.5, this.pos.z);
     const c = this.crouch;
     this.legs.scale.y = 1 - 0.45 * c;
     this.legs.position.y = 0.43 * (1 - 0.45 * c);
@@ -227,6 +293,7 @@ class RemotePlayer {
 
   dispose() {
     scene.remove(this.group);
+    scene.remove(this.marker);
   }
 }
 
@@ -251,6 +318,7 @@ const G = {
   agent: 'duelista', pendingQ: 0, eCdLocal: 0, furyUntil: 0, dashUntil: 0, dashDir: new THREE.Vector3(), healFlash: 0,
   walls: [], dynMeshes: [], dropMeshes: new Map(), barriersOn: false, leaving: false,
   skinInv: loadInventory(), invOpen: false, caseSpinning: false,
+  reveals: [], arrows: [], fpsFrames: 0, fpsT: 0, frameN: 0, mmT: 0,
 };
 
 function myPlayer() { return G.state && G.state.players[G.myId]; }
@@ -340,7 +408,7 @@ function spawnSmoke(pos, scale = 1, dur = 15) {
   const group = new THREE.Group();
   const offsets = [[0, 1.6, 0], [1.4, 1.3, 0.5], [-1.3, 1.4, -0.6], [0.4, 1.2, 1.5], [-0.5, 1.3, -1.5], [0.8, 2.8, -0.3], [-0.7, 2.7, 0.6], [0, 3.6, 0], [1.2, 1.0, -1.2]];
   for (const o of offsets) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry((2.0 + Math.random() * 0.5) * scale, 16, 12), mat);
+    const s = new THREE.Mesh(new THREE.SphereGeometry((2.0 + Math.random() * 0.5) * scale, 10, 8), mat);
     s.position.set(o[0] * scale, (o[1] - 0.6) * Math.max(0.75, scale), o[2] * scale);
     group.add(s);
   }
@@ -462,7 +530,8 @@ function updateFx(dt) {
     const k = Math.max(0, e.t / e.max);
     if (e.light) e.light.intensity = (e.kind === 'boom' ? 80 : 40) * k;
     if (e.ball) { e.ball.scale.setScalar(1 + (1 - k) * RULES.explosionRadius); e.ball.material.opacity = 0.9 * k; }
-    if (e.t <= 0) { if (e.light) scene.remove(e.light); if (e.ball) scene.remove(e.ball); G.explosions.splice(i, 1); }
+    if (e.ring) { e.ring.scale.setScalar(Math.max(0.01, (1 - k) * e.radius)); e.ring.material.opacity = 0.8 * k; }
+    if (e.t <= 0) { if (e.light) scene.remove(e.light); if (e.ball) scene.remove(e.ball); if (e.ring) scene.remove(e.ring); G.explosions.splice(i, 1); }
   }
   // spike piscando
   if (spikeObj.visible && G.state && G.state.spike.state === 'planted') {
@@ -482,6 +551,7 @@ function clearRoundFx() {
   G.flashT = 0; G.dmgFlash = 0;
   while (G.walls.length) removeWall(G.walls[0]);
   G.furyUntil = 0; G.dashUntil = 0;
+  G.reveals = [];
 }
 
 // ---------- Barreiras da fase de compra ----------
@@ -547,6 +617,78 @@ function updateWalls(dt) {
     if (w.t > w.dur - 1) w.mesh.material.opacity = 0.9;
     if (w.t >= w.dur) removeWall(w);
   }
+}
+
+// ---------- Efeito visual do pulso/flecha (anel que se expande) ----------
+function spawnPulseFx(pos, radius) {
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffb02e, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(pos[0], (pos[1] || 0) + 0.1, pos[2]);
+  scene.add(ring);
+  G.explosions.push({ ring, radius, t: 0.8, max: 0.8, kind: 'ring' });
+}
+
+// ---------- Minimapa ----------
+const mm = { canvas: null, ctx: null, base: null, S: 220 };
+function buildMinimapBase() {
+  const S = mm.S, N = MAP_GRID.length, cs = S / N;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(20,26,32,0.9)'; ctx.fillRect(0, 0, S, S);
+  for (let r = 0; r < N; r++) for (let col = 0; col < N; col++) {
+    const ch = MAP_GRID[r][col];
+    if (ch === '#') continue;
+    ctx.fillStyle = ch === 'c' || ch === 'k' ? '#7a6548' : (ch >= '1' && ch <= '5') ? '#b9a27c' : '#d8c29a';
+    ctx.fillRect(col * cs, r * cs, cs + 0.5, cs + 0.5);
+  }
+  const toMM = (x, z) => [(x + MAP_HALF) / (MAP_HALF * 2) * S, (z + MAP_HALF) / (MAP_HALF * 2) * S];
+  for (const [k, col] of [['A', '#ff4655'], ['B', '#ffb13b']]) {
+    const st = SITES[k]; const [x0, y0] = toMM(st.x0, st.z0); const [x1, y1] = toMM(st.x1, st.z1);
+    ctx.fillStyle = col + '44'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = col; ctx.font = 'bold 22px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(k, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  mm.base = c; mm.toMM = toMM;
+}
+function drawMinimap() {
+  if (!mm.canvas) { mm.canvas = $('minimap'); mm.ctx = mm.canvas.getContext('2d'); buildMinimapBase(); }
+  const ctx = mm.ctx, toMM = mm.toMM, t = now();
+  ctx.clearRect(0, 0, mm.S, mm.S);
+  ctx.drawImage(mm.base, 0, 0);
+  // pulsos de revelação
+  for (const r of G.reveals) {
+    if (t > r.until) continue;
+    const [x, y] = toMM(r.x, r.z);
+    ctx.strokeStyle = 'rgba(255,176,46,0.7)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, r.r / (MAP_HALF * 2) * mm.S, 0, Math.PI * 2); ctx.stroke();
+  }
+  G.reveals = G.reveals.filter(r => t < r.until);
+  // spike
+  const sp = G.state && G.state.spike;
+  if (sp && sp.pos && (sp.state === 'planted' || (sp.state === 'dropped' && mySide() === 'ATK'))) {
+    const [x, y] = toMM(sp.pos[0], sp.pos[2]);
+    ctx.fillStyle = (sp.state === 'planted' && Math.sin(t * 10) > 0) ? '#ffffff' : '#ff2a3a';
+    ctx.fillRect(x - 4, y - 4, 8, 8);
+  }
+  // jogadores
+  for (const r of G.remotes.values()) {
+    if (!r.alive) continue;
+    const show = r.ally || isRevealed(r.pos);
+    if (!show) continue;
+    const [x, y] = toMM(r.pos.x, r.pos.z);
+    ctx.fillStyle = r.ally ? '#35d0c4' : '#ff2a3a';
+    ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+    if (r.ally && r.id && G.state && G.state.players[r.id] && G.state.players[r.id].inv.spike) { ctx.strokeStyle = '#ff8a3d'; ctx.lineWidth = 2; ctx.stroke(); }
+  }
+  // eu (seta na direção que estou olhando)
+  const me = G.me;
+  const camPos = me.alive ? me.pos : camera.position;
+  const yaw = me.alive ? me.yaw : camera.rotation.y;
+  const [x, y] = toMM(camPos.x, camPos.z);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-yaw);
+  ctx.fillStyle = me.alive ? '#ffe45a' : '#aaaaaa';
+  ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 5); ctx.lineTo(0, 2); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill();
+  ctx.restore();
 }
 
 // ---------- Armas no chão ----------
@@ -881,6 +1023,8 @@ function openSettings() {
   $('settings').classList.remove('hidden');
   for (const k of ['sens', 'volume', 'fov', 'chLen', 'chGap', 'chThick']) { $('s-' + k).value = settings[k]; $('v-' + k).textContent = settings[k]; }
   $('s-chColor').value = settings.chColor;
+  $('s-quality').value = settings.quality;
+  $('s-showFps').checked = settings.showFps;
   $('s-chDot').checked = settings.chDot;
   $('s-chOutline').checked = settings.chOutline;
   applySettings();
@@ -896,6 +1040,8 @@ function bindSettings() {
     $('s-' + k).addEventListener('input', e => { settings[k] = parseFloat(e.target.value); $('v-' + k).textContent = settings[k]; applySettings(); });
   }
   $('s-chColor').addEventListener('input', e => { settings.chColor = e.target.value; applySettings(); });
+  $('s-quality').addEventListener('change', e => { settings.quality = e.target.value; applySettings(); });
+  $('s-showFps').addEventListener('change', e => { settings.showFps = e.target.checked; applySettings(); });
   $('s-chDot').addEventListener('change', e => { settings.chDot = e.target.checked; applySettings(); });
   $('s-chOutline').addEventListener('change', e => { settings.chOutline = e.target.checked; applySettings(); });
   $('btn-close-settings').addEventListener('click', closeSettings);
@@ -1078,7 +1224,7 @@ function onMessage(m) {
         else saveInventory(G.skinInv);
       }
       const r = G.remotes.get(m.v);
-      if (r) r.alive = false;
+      if (r) r.die();
       break;
     }
     case 'buyOk': audio.buy(); $('buy-status').textContent = ''; break;
@@ -1138,6 +1284,7 @@ function onState(s) {
     const p = s.players[id];
     let r = G.remotes.get(id);
     if (!r) { r = new RemotePlayer(id, p.name); G.remotes.set(id, r); }
+    if (r.alive && !p.alive) r.die();
     r.setInfo(p.name, s.sideOf[p.team], p.team === myT, p.alive, p.agent);
   }
   for (const [id, r] of G.remotes) if (!s.players[id]) { r.dispose(); G.remotes.delete(id); }
@@ -1218,7 +1365,7 @@ function onRoundStart(m) {
   }
   for (const id in m.spawns) {
     const r = G.remotes.get(id);
-    if (r) { const a = m.spawns[id]; r.teleport(a[0], a[1], a[2], a[3]); r.alive = true; r.hiddenForSpec = false; }
+    if (r) { const a = m.spawns[id]; r.teleport(a[0], a[1], a[2], a[3]); r.alive = true; r.deathT = -1; r.hiddenForSpec = false; }
   }
   G.timerLocal = RULES.buyTime;
   G.eCdLocal = 0;
@@ -1475,6 +1622,26 @@ function useAbility(slot) {
       msg.pos = [r2(p.x), r2(p.y), r2(p.z)];
       break;
     }
+    case 'flashcast':
+    case 'arrow': {
+      camera.getWorldDirection(_fwd);
+      const far = def.id === 'arrow' ? 80 : 45;
+      const hit = castMap(camera.position, _fwd, far);
+      const p = hit ? hit.point.clone().addScaledVector(_fwd, -0.4) : camera.position.clone().addScaledVector(_fwd, far);
+      if (def.id === 'flashcast') p.y = Math.max(p.y, groundHeight(p.x, p.z, p.y + 0.3, 0.5, 0.1) + 1.2);
+      msg.pos = [r2(p.x), r2(p.y), r2(p.z)];
+      break;
+    }
+    case 'pulse': break;
+    case 'refill': {
+      for (const id of [G.inv.primary, G.inv.secondary]) {
+        const w = WEAPONS[id];
+        if (w && w.mag) G.ammo[id] = { mag: w.mag, reserve: w.reserve };
+      }
+      G.reloadingUntil = 0;
+      audio.reload();
+      break;
+    }
     case 'smokewall': {
       const f = flatForward();
       msg.o = [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z)];
@@ -1520,6 +1687,26 @@ function onAbility(m) {
       if (mine) { G.healFlash = 1; audio.heal(); }
       else if (pos) audio.ability(pos);
       break;
+    case 'flashcast':
+      audio.throwNade();
+      setTimeout(() => detonateFlash(new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2])), 450);
+      break;
+    case 'pulse':
+    case 'arrow': {
+      const t = now();
+      if (m.team === myTeam()) G.reveals.push({ x: m.pos[0], z: m.pos[2], r: m.radius, until: t + m.dur, t0: t });
+      if (m.kind === 'pulse') {
+        spawnPulseFx(m.pos, m.radius);
+        audio.ability(mine ? null : new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]));
+      } else {
+        const from = new THREE.Vector3(m.from[0], m.from[1] + 1.5, m.from[2]);
+        addTracer(from, new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]));
+        spawnPulseFx(m.pos, m.radius);
+        audio.ability(new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]));
+      }
+      break;
+    }
+    case 'refill': if (!mine && pos) audio.reload(); break;
     case 'wall':
       spawnWall(m.pos, m.axis, m.dur, m.wid);
       audio.wallUp(new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]));
@@ -1903,6 +2090,8 @@ function updateGame(dt) {
   G.shake = Math.max(0, G.shake - dt);
   audio.setListener(camera.position.x, camera.position.y, camera.position.z, camera.rotation.y);
   updateHUD();
+  G.mmT -= dt;
+  if (G.mmT <= 0) { G.mmT = 1 / 20; drawMinimap(); }
 }
 
 // Câmera girando em volta do mapa no menu
@@ -1926,6 +2115,16 @@ function frame() {
   if (G.inMatch) updateGame(dt);
   else updateMenuCamera(tms / 1000);
   updateFx(dt);
+
+  // sombras no Médio: atualiza a cada 2 quadros (mais FPS)
+  G.frameN++;
+  if (!renderer.shadowMap.autoUpdate && renderer.shadowMap.enabled && G.frameN % 2 === 0) renderer.shadowMap.needsUpdate = true;
+  // contador de FPS
+  G.fpsFrames++; G.fpsT += dt;
+  if (G.fpsT >= 0.5) {
+    if (settings.showFps) setText('fps-counter', Math.round(G.fpsFrames / G.fpsT) + ' FPS');
+    G.fpsFrames = 0; G.fpsT = 0;
+  }
 
   renderer.clear();
   renderer.render(scene, camera);

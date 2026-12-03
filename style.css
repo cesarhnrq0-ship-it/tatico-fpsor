@@ -240,3 +240,11 @@ tr.me td { background: rgba(255,207,90,0.08); }
 .inv-item .rr { font-size: 10px; color: var(--rc); font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
 .inv-item.eq { outline: 2px solid #6bffe2; }
 #toast { position: fixed; left: 50%; top: 110px; transform: translateX(-50%); z-index: 60; background: rgba(10,16,22,0.92); border: 1px solid #ffcf5a; color: #ffcf5a; padding: 8px 18px; font-weight: 800; letter-spacing: 1px; pointer-events: none; }
+
+/* ============ v3: MINIMAPA / FPS ============ */
+#minimap { position: absolute; left: 14px; top: 14px; width: 220px; height: 220px; border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; background: rgba(10,16,22,0.55); }
+#fps-counter { position: absolute; left: 240px; top: 14px; font-size: 12px; font-weight: 800; color: #9cf59c; text-shadow: 0 1px 2px #000; }
+.set-row select { background: #0b1218; color: #fff; border: 1px solid #2a3540; padding: 5px 8px; border-radius: 4px; }
+#agent-cards { flex-wrap: wrap; }
+.agent-card { min-width: 150px; }
+.lobby-card { width: 920px; }

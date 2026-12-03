@@ -101,6 +101,8 @@
     <div id="round-info"></div>
 
     <div id="killfeed"></div>
+    <canvas id="minimap" width="220" height="220"></canvas>
+    <div id="fps-counter" class="hidden"></div>
 
     <div id="bottom-left">
       <div class="stat hp"><span class="lbl">VIDA</span><span id="hud-hp">100</span></div>
@@ -182,6 +184,9 @@
       <div class="set-row"><label>Sensibilidade <b id="v-sens"></b></label><input type="range" id="s-sens" min="0.1" max="3" step="0.05"></div>
       <div class="set-row"><label>Volume <b id="v-volume"></b></label><input type="range" id="s-volume" min="0" max="1" step="0.05"></div>
       <div class="set-row"><label>Campo de visão (FOV) <b id="v-fov"></b></label><input type="range" id="s-fov" min="60" max="100" step="1"></div>
+      <div class="set-row"><label>Gráficos</label>
+        <select id="s-quality"><option value="baixo">Baixo (mais FPS)</option><option value="medio">Médio</option><option value="alto">Alto (mais bonito)</option></select></div>
+      <div class="set-row"><label>Mostrar FPS</label><input type="checkbox" id="s-showFps"></div>
       <h3>Mira</h3>
       <div class="set-row"><label>Cor</label><input type="color" id="s-chColor"></div>
       <div class="set-row"><label>Tamanho <b id="v-chLen"></b></label><input type="range" id="s-chLen" min="0" max="20" step="1"></div>

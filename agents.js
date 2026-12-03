@@ -24,8 +24,20 @@ export const AGENTS = {
     q: { id: 'heal', name: 'Cura', price: 200, max: 1, desc: 'Recupera 60 de vida em 3s' },
     e: { id: 'wall', name: 'Barreira', cd: 40, dur: 12, desc: 'Ergue um muro sólido (bloqueia tiros) por 12s' },
   },
+  iniciador: {
+    id: 'iniciador', name: 'Iniciador', color: '#ffb02e',
+    desc: 'Abre o caminho: cega e revela inimigos.',
+    q: { id: 'flashcast', name: 'Clarão Guiado', price: 200, max: 2, desc: 'Flash que explode no ponto que você mira' },
+    e: { id: 'pulse', name: 'Pulso Radar', cd: 40, dur: 4, radius: 25, desc: 'Revela inimigos a 25 m por 4s (no minimapa e através das paredes)' },
+  },
+  rastreador: {
+    id: 'rastreador', name: 'Rastreador', color: '#4fc3ff',
+    desc: 'Caçador: encontra e persegue alvos.',
+    q: { id: 'arrow', name: 'Flecha Sônica', price: 150, max: 2, desc: 'Flecha que revela inimigos a 12 m de onde cair por 4s' },
+    e: { id: 'refill', name: 'Munição Extra', cd: 45, desc: 'Recarrega na hora e enche toda a munição reserva' },
+  },
 };
 
-export const AGENT_LIST = ['duelista', 'controlador', 'sentinela'];
+export const AGENT_LIST = ['duelista', 'controlador', 'sentinela', 'iniciador', 'rastreador'];
 
 export function agentOf(id) { return AGENTS[id] || AGENTS.duelista; }

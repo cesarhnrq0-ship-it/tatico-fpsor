@@ -316,7 +316,21 @@ export function buildMap(scene) {
   const meshes = [];
 
   scene.background = new THREE.Color(0x9fc6e4);
-  scene.fog = new THREE.Fog(0xd8c7a6, 70, 190);
+  scene.fog = new THREE.Fog(0xe2cfa8, 80, 210);
+
+  // céu com degradê + sol (cúpula)
+  const skyTex = canvasTex(256, (ctx, sz) => {
+    const g = ctx.createLinearGradient(0, 0, 0, sz);
+    g.addColorStop(0, '#3f7fc4'); g.addColorStop(0.45, '#8fc0e8'); g.addColorStop(0.62, '#f3dcb0'); g.addColorStop(1, '#e6c48e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, sz, sz);
+    const sunG = ctx.createRadialGradient(sz * 0.7, sz * 0.3, 2, sz * 0.7, sz * 0.3, 40);
+    sunG.addColorStop(0, 'rgba(255,250,230,1)'); sunG.addColorStop(1, 'rgba(255,240,200,0)');
+    ctx.fillStyle = sunG; ctx.fillRect(0, 0, sz, sz);
+  }, false);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 12),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
+  sky.renderOrder = -1;
+  scene.add(sky);
 
   scene.add(new THREE.HemisphereLight(0xfff3dc, 0x7a5a36, 1.0));
   const sun = new THREE.DirectionalLight(0xffe4b8, 2.3);
@@ -339,6 +353,7 @@ export function buildMap(scene) {
   meshes.push(floor);
 
   const crateMat = new THREE.MeshStandardMaterial({ map: tex.crate, roughness: 0.85 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xc2a477, roughness: 0.9 });
   for (const b of COLLIDERS) {
     const w = b.x1 - b.x0, h = b.y1 - b.y0, d = b.z1 - b.z0;
     let material;
@@ -353,8 +368,26 @@ export function buildMap(scene) {
     m.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
     m.castShadow = b.kind !== 'outer';
     m.receiveShadow = true;
+    m.updateMatrix(); m.matrixAutoUpdate = false; // estático: economiza CPU
     scene.add(m);
     meshes.push(m);
+    // acabamento no topo das paredes (só visual)
+    if (b.kind === 'wall' || b.kind === 'outer') {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.35, d + 0.3), capMat);
+      cap.position.set(m.position.x, b.y1 + 0.17, m.position.z);
+      cap.updateMatrix(); cap.matrixAutoUpdate = false;
+      scene.add(cap);
+    }
+  }
+
+  // barris decorativos nos cantos
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x8a3b26, roughness: 0.6, metalness: 0.3 });
+  const barrelGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.0, 12);
+  for (const [c, r] of [[16.15, 38.2], [31.85, 46.8], [2.2, 2.2], [45.8, 13.8], [6.2, 16.2], [27.2, 2.2], [44.8, 31.8]]) {
+    const bm = new THREE.Mesh(barrelGeo, barrelMat);
+    bm.position.set(cx(c), 0.5, rz(r)); bm.castShadow = true;
+    bm.updateMatrix(); bm.matrixAutoUpdate = false;
+    scene.add(bm);
   }
 
   // Portas azuis decorativas (portas do long e do meio)

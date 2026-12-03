@@ -23,7 +23,7 @@ const ICE_SERVERS = [
 ];
 
 export const RULES = {
-  buyTime: 15, roundTime: 105, bombTime: 40, plantTime: 4, defuseTime: 7, endTime: 6,
+  buyTime: 15, roundTime: 105, bombTime: 30, plantTime: 4, defuseTime: 7, endTime: 6,
   winRounds: 7, halfAfter: 6,
   startMoney: 800, maxMoney: 9000, killReward: 200, winReward: 3000,
   lossBase: 1900, lossStep: 500, lossMax: 2900, plantReward: 300, defuseReward: 300,
@@ -545,6 +545,15 @@ export class HostGame {
         if (p.hp >= 100) return;
         p.healing = { left: RULES.healAmount };
         break;
+      case 'flashcast':
+        if (!isVec(m.pos, 3) || this.dist(m.pos, p.pos) > 52) return;
+        out.pos = m.pos; break;
+      case 'pulse':
+        out.pos = p.pos.slice(); out.radius = def.radius; out.dur = def.dur; out.team = p.team; break;
+      case 'arrow':
+        if (!isVec(m.pos, 3) || this.dist(m.pos, p.pos) > 85) return;
+        out.from = p.pos.slice(); out.pos = m.pos; out.radius = 12; out.dur = 4; out.team = p.team; break;
+      case 'refill': break;
       case 'wall':
         if (!isVec(m.pos, 3) || this.dist2d(m.pos, p.pos) > 6) return;
         out.pos = m.pos; out.axis = m.axis === 'z' ? 'z' : 'x'; out.dur = def.dur; out.wid = 'w' + (++this.abSeq); break;

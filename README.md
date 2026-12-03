@@ -37,6 +37,8 @@ WASD mover · Espaço pular · Shift andar em silêncio · **C** (ou Ctrl) agach
 - **Duelista:** Q Investida (avanço rápido, $150) · E Adrenalina (+25% velocidade e cadência por 6 s, recarga de 35 s)
 - **Controlador:** Q Nuvem (fumaça onde você mira, $100) · E Cortina (parede de fumaça, recarga de 45 s)
 - **Sentinela:** Q Cura (+60 de vida, $200) · E Barreira (muro que bloqueia tiros por 12 s, recarga de 40 s)
+- **Iniciador:** Q Clarão Guiado (flash onde você mira, $200) · E Pulso Radar (revela inimigos a 25 m por 4 s, recarga de 40 s)
+- **Rastreador:** Q Flecha Sônica (revela inimigos a 12 m de onde a flecha cair, $150) · E Munição Extra (recarrega tudo na hora, recarga de 45 s)
 
 ## Mapa
 Mapa "Deserto", com layout inspirado na Dust 2: Long A, Catwalk, Meio, Túneis e os sites A e B. Na fase de compra, barreiras seguram cada time na sua base.
@@ -45,7 +47,7 @@ Mapa "Deserto", com layout inspirado na Dust 2: Long A, Catwalk, Meio, Túneis e
 
 ## Regras
 - Vence quem fizer 7 rounds. Troca de lados depois do round 6.
-- Fase de compra de 15 s (congelado na base), combate de 1:45, spike explode em 40 s, plantar leva 4 s e desarmar leva 7 s.
+- Fase de compra de 15 s (congelado na base), combate de 1:45, spike explode em 30 s, plantar leva 4 s e desarmar leva 7 s.
 - Economia: começa com $800. Abate +$200, vitória +$3000, derrota +$1900 (+$500 por derrota seguida, máx. $2900), plantar +$300 pro time, desarmar +$300.
 - Dano: cabeça 4x, tronco 1x, pernas 0,75x. O colete absorve 66% do dano até acabar.
 
