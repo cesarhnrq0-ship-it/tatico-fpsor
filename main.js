@@ -2,8 +2,10 @@
 // main.js — Cliente: renderização, controles FPS, HUD, menus e efeitos
 // =====================================================================
 import * as THREE from 'three';
-import { buildMap, SITES, inRect, groundHeight, isBlocked, PLAYER_RADIUS, STEP_HEIGHT } from './map.js';
+import { buildMap, SITES, inRect, groundHeight, isBlocked, PLAYER_RADIUS, STEP_HEIGHT, DYNAMIC, BARRIER_RECTS, makeBarrierMaterial } from './map.js';
 import { WEAPONS, SHOP, itemInfo, buildWeaponModel } from './weapons.js';
+import { AGENTS, AGENT_LIST, agentOf } from './agents.js';
+import { RARITIES, SKINS, SKIN_BY_ID, skinLabel, skinCss, rollSkin, loadInventory, saveInventory } from './skins.js';
 import { AudioSys } from './audio.js';
 import { Network, HostGame, RULES } from './network.js';
 
@@ -91,9 +93,10 @@ const vmFlash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8),
   new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.9 }));
 vmFlash.visible = false;
 
-function setViewModel(id) {
+function setViewModel(id, skin = null) {
   if (vm.model) vm.group.remove(vm.model);
-  vm.model = buildWeaponModel(id);
+  vm.model = buildWeaponModel(id, skin);
+  vm.skin = skin;
   vm.model.add(vmFlash);
   vmFlash.position.copy(vm.model.userData.muzzle);
   vmFlash.scale.setScalar(id === 'operator' ? 1.6 : 1);
@@ -111,17 +114,17 @@ const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.8
 
 function makeNameSprite(name, color) {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 64;
+  c.width = 384; c.height = 64;
   const ctx = c.getContext('2d');
-  ctx.font = 'bold 34px Arial';
+  ctx.font = 'bold 30px Arial';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-  ctx.strokeText(name, 128, 32);
-  ctx.fillStyle = color; ctx.fillText(name, 128, 32);
+  ctx.strokeText(name, 192, 32);
+  ctx.fillStyle = color; ctx.fillText(name, 192, 32);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
-  s.scale.set(1.6, 0.4, 1);
+  s.scale.set(2.4, 0.4, 1);
   s.renderOrder = 999;
   return s;
 }
@@ -165,12 +168,12 @@ class RemotePlayer {
     scene.add(this.group);
   }
 
-  setInfo(name, side, ally, alive) {
-    if (side !== this.side || ally !== this.ally || name !== this.name || !this.tag) {
-      this.side = side; this.ally = ally; this.name = name;
+  setInfo(name, side, ally, alive, agent) {
+    if (side !== this.side || ally !== this.ally || name !== this.name || agent !== this.agent || !this.tag) {
+      this.side = side; this.ally = ally; this.name = name; this.agent = agent;
       this.mat.color.setHex(SIDE_COLORS[side] || 0x888888);
       if (this.tag) { this.group.remove(this.tag); this.tag.material.map.dispose(); }
-      this.tag = makeNameSprite(name, ally ? '#9fffe9' : '#ff8a8a');
+      this.tag = makeNameSprite(name + ' · ' + agentOf(agent).name, ally ? '#9fffe9' : '#ff8a8a');
       this.tag.position.y = 2.25;
       this.tag.visible = ally;
       this.group.add(this.tag);
@@ -178,11 +181,11 @@ class RemotePlayer {
     this.alive = alive;
   }
 
-  setWeapon(id) {
-    if (id === this.weapon) return;
-    this.weapon = id;
+  setWeapon(id, skin = null) {
+    if (id === this.weapon && skin === this.wskin) return;
+    this.weapon = id; this.wskin = skin;
     this.gunHolder.clear();
-    if (id && WEAPONS[id]) { const m = buildWeaponModel(id); m.scale.setScalar(1.25); this.gunHolder.add(m); }
+    if (id && WEAPONS[id]) { const m = buildWeaponModel(id, skin); m.scale.setScalar(1.25); this.gunHolder.add(m); }
   }
 
   teleport(x, y, z, yaw) {
@@ -192,7 +195,7 @@ class RemotePlayer {
   setTarget(a) {
     this.tpos.set(a[0], a[1], a[2]);
     this.tyaw = a[3]; this.pitch = a[4] || 0; this.tcrouch = a[5] ? 1 : 0;
-    this.setWeapon(a[6]); this.mv = a[7] || 0;
+    this.setWeapon(a[6], a[8] || null); this.mv = a[7] || 0;
     if (this.pos.y < -20) this.pos.copy(this.tpos);
   }
 
@@ -245,6 +248,9 @@ const G = {
   planting: null, spectateId: null, deadAt: 0,
   lastPosSend: 0, stepT: 0, dmgFlash: 0, flashT: 0, shake: 0, beepT: 0, plantTickT: 0,
   halftimePending: false, bannerTimer: null, wasOnGround: true,
+  agent: 'duelista', pendingQ: 0, eCdLocal: 0, furyUntil: 0, dashUntil: 0, dashDir: new THREE.Vector3(), healFlash: 0,
+  walls: [], dynMeshes: [], dropMeshes: new Map(), barriersOn: false, leaving: false,
+  skinInv: loadInventory(), invOpen: false, caseSpinning: false,
 };
 
 function myPlayer() { return G.state && G.state.players[G.myId]; }
@@ -329,20 +335,20 @@ function updateNades(dt) {
   }
 }
 
-function spawnSmoke(pos) {
+function spawnSmoke(pos, scale = 1, dur = 15) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xb8bec4, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const group = new THREE.Group();
   const offsets = [[0, 1.6, 0], [1.4, 1.3, 0.5], [-1.3, 1.4, -0.6], [0.4, 1.2, 1.5], [-0.5, 1.3, -1.5], [0.8, 2.8, -0.3], [-0.7, 2.7, 0.6], [0, 3.6, 0], [1.2, 1.0, -1.2]];
   for (const o of offsets) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry(2.0 + Math.random() * 0.5, 16, 12), mat);
-    s.position.set(o[0], o[1] - 0.6, o[2]);
+    const s = new THREE.Mesh(new THREE.SphereGeometry((2.0 + Math.random() * 0.5) * scale, 16, 12), mat);
+    s.position.set(o[0] * scale, (o[1] - 0.6) * Math.max(0.75, scale), o[2] * scale);
     group.add(s);
   }
   group.position.copy(pos);
   group.position.y = Math.max(0, pos.y - 0.08);
   group.scale.setScalar(0.1);
   scene.add(group);
-  G.smokes.push({ group, mat, t: 0, dur: 15, pos: group.position.clone().add(new THREE.Vector3(0, 1.6, 0)), radius: 3.6 });
+  G.smokes.push({ group, mat, t: 0, dur, pos: group.position.clone().add(new THREE.Vector3(0, 1.6 * Math.max(0.75, scale), 0)), radius: 3.6 * scale });
   audio.smokePop(pos);
 }
 
@@ -365,9 +371,10 @@ function updateSmokes(dt) {
 }
 
 const raycaster = new THREE.Raycaster();
+function solidMeshes() { return G.dynMeshes.length ? world.meshes.concat(G.dynMeshes) : world.meshes; }
 function castMap(origin, dir, far) {
   raycaster.set(origin, dir); raycaster.far = far;
-  const hits = raycaster.intersectObjects(world.meshes, false);
+  const hits = raycaster.intersectObjects(solidMeshes(), false);
   return hits[0] || null;
 }
 
@@ -437,6 +444,8 @@ function spawnExplosion(p) {
 }
 
 function updateFx(dt) {
+  for (const g of G.dropMeshes.values()) g.rotation.y += dt * 1.2;
+  updateWalls(dt);
   for (let i = G.tracers.length - 1; i >= 0; i--) {
     const t = G.tracers[i]; t.t -= dt;
     t.obj.material.opacity = Math.max(0, t.t / 0.07) * 0.85;
@@ -471,6 +480,105 @@ function clearRoundFx() {
   for (const d of G.decals) scene.remove(d);
   G.nades = []; G.smokes = []; G.decals = [];
   G.flashT = 0; G.dmgFlash = 0;
+  while (G.walls.length) removeWall(G.walls[0]);
+  G.furyUntil = 0; G.dashUntil = 0;
+}
+
+// ---------- Barreiras da fase de compra ----------
+const barrierMat = makeBarrierMaterial();
+const barrierObjs = BARRIER_RECTS.map(b => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), barrierMat);
+  m.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+  m.visible = false;
+  m.renderOrder = 5;
+  scene.add(m);
+  return { mesh: m, coll: b };
+});
+function setBarriers(on) {
+  if (on === G.barriersOn) return;
+  G.barriersOn = on;
+  for (const b of barrierObjs) {
+    b.mesh.visible = on;
+    const ci = DYNAMIC.indexOf(b.coll);
+    if (on && ci < 0) DYNAMIC.push(b.coll);
+    if (!on && ci >= 0) DYNAMIC.splice(ci, 1);
+    const mi = G.dynMeshes.indexOf(b.mesh);
+    if (on && mi < 0) G.dynMeshes.push(b.mesh);
+    if (!on && mi >= 0) G.dynMeshes.splice(mi, 1);
+  }
+}
+
+// ---------- Muro da Sentinela ----------
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x39d98a, emissive: 0x0f5a35, emissiveIntensity: 0.6, roughness: 0.4, metalness: 0.2, transparent: true, opacity: 0.9 });
+function spawnWall(pos, axis, dur, wid) {
+  const len = 5, thick = 0.5, h = 3.2;
+  const [x, y, z] = pos;
+  const coll = axis === 'x'
+    ? { x0: x - len / 2, x1: x + len / 2, z0: z - thick / 2, z1: z + thick / 2, y0: y - 0.2, y1: y + h, kind: 'wall' }
+    : { x0: x - thick / 2, x1: x + thick / 2, z0: z - len / 2, z1: z + len / 2, y0: y - 0.2, y1: y + h, kind: 'wall' };
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(coll.x1 - coll.x0, coll.y1 - coll.y0, coll.z1 - coll.z0), wallMat);
+  mesh.position.set(x, (coll.y0 + coll.y1) / 2, z);
+  mesh.castShadow = true;
+  mesh.scale.y = 0.05;
+  scene.add(mesh);
+  DYNAMIC.push(coll);
+  G.dynMeshes.push(mesh);
+  const w = { wid, mesh, coll, t: 0, dur };
+  G.walls.push(w);
+  // se o muro nascer em cima de mim, me empurra pra fora
+  const me = G.me;
+  if (me.alive && isBlocked(me.pos.x, me.pos.z, me.pos.y, STAND_H)) {
+    for (let k = 0; k < 20 && isBlocked(me.pos.x, me.pos.z, me.pos.y, STAND_H); k++) {
+      const dx = me.pos.x - x, dz = me.pos.z - z;
+      if (axis === 'x') me.pos.z += (dz >= 0 ? 0.15 : -0.15); else me.pos.x += (dx >= 0 ? 0.15 : -0.15);
+    }
+  }
+}
+function removeWall(w) {
+  scene.remove(w.mesh);
+  const ci = DYNAMIC.indexOf(w.coll); if (ci >= 0) DYNAMIC.splice(ci, 1);
+  const mi = G.dynMeshes.indexOf(w.mesh); if (mi >= 0) G.dynMeshes.splice(mi, 1);
+  const i = G.walls.indexOf(w); if (i >= 0) G.walls.splice(i, 1);
+}
+function updateWalls(dt) {
+  for (const w of [...G.walls]) {
+    w.t += dt;
+    w.mesh.scale.y = Math.min(1, 0.05 + w.t * 4);
+    if (w.t > w.dur - 1) w.mesh.material.opacity = 0.9;
+    if (w.t >= w.dur) removeWall(w);
+  }
+}
+
+// ---------- Armas no chão ----------
+function syncDrops(drops) {
+  drops = drops || {};
+  for (const [id, m] of G.dropMeshes) {
+    if (!drops[id]) { scene.remove(m); G.dropMeshes.delete(id); }
+  }
+  for (const id in drops) {
+    if (G.dropMeshes.has(id)) continue;
+    const d = drops[id];
+    const g = new THREE.Group();
+    const model = buildWeaponModel(d.w, d.skin);
+    model.scale.setScalar(1.6);
+    model.rotation.set(0, 0, Math.PI / 2);
+    g.add(model);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.45, 24), new THREE.MeshBasicMaterial({ color: 0xffcf5a, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = -0.08;
+    g.add(ring);
+    g.position.set(d.pos[0], d.pos[1] + 0.12, d.pos[2]);
+    g.userData = { id, w: d.w, pos: d.pos };
+    scene.add(g);
+    G.dropMeshes.set(id, g);
+  }
+}
+function nearestDrop(maxDist = 2.2) {
+  let best = null, bd = maxDist;
+  for (const g of G.dropMeshes.values()) {
+    const d = Math.hypot(g.position.x - G.me.pos.x, g.position.z - G.me.pos.z);
+    if (d < bd && Math.abs(g.position.y - G.me.pos.y) < 1.6) { bd = d; best = g; }
+  }
+  return best;
 }
 
 // =====================================================================
@@ -582,13 +690,28 @@ function updateHUD() {
   // dicas
   let hint = '';
   if (G.me.alive) {
-    if (s.phase === 'buy') hint = 'FASE DE COMPRA — aperte B para abrir a loja';
-    else if (G.planting) hint = '';
-    else if (canPlant()) hint = 'Segure E para plantar a Spike';
-    else if (canDefuse()) hint = 'Segure E para desarmar a Spike';
+    const nd = nearestDrop();
+    if (G.planting) hint = '';
+    else if (canPlant()) hint = 'Segure F para plantar a Spike';
+    else if (canDefuse()) hint = 'Segure F para desarmar a Spike';
+    else if (nd) hint = `F para pegar: ${WEAPONS[nd.userData.w].name}`;
+    else if (s.phase === 'buy') hint = 'FASE DE COMPRA — aperte B para abrir a loja · as barreiras caem no combate';
     else if (G.inv.spike && s.phase === 'live') hint = 'Leve a Spike até o Site A ou B';
   }
   setText('hint', hint);
+
+  // habilidades
+  const ag = agentOf(me ? me.agent : G.agent);
+  setText('hud-agent', ag.name.toUpperCase());
+  $('hud-agent').style.color = ag.color;
+  const qLeft = Math.max(0, (G.inv.q || 0) - G.pendingQ);
+  setText('ab-q-nm', ag.q.name);
+  setText('ab-q-st', `×${qLeft}`);
+  $('ab-q').classList.toggle('off', qLeft <= 0);
+  setText('ab-e-nm', ag.e.name);
+  setText('ab-e-st', G.eCdLocal > 0 ? Math.ceil(G.eCdLocal) + 's' : 'PRONTO');
+  $('ab-e').classList.toggle('off', G.eCdLocal > 0);
+  $('hud-abilities').classList.toggle('hidden', !G.me.alive);
 
   // barra de progresso
   const prog = $('progress');
@@ -602,10 +725,12 @@ function updateHUD() {
 
   // overlays
   $('damage-vignette').style.opacity = clamp(G.dmgFlash, 0, 1);
+  $('fury-overlay').style.opacity = now() < G.furyUntil ? 0.8 : 0;
+  $('heal-overlay').style.opacity = clamp(G.healFlash, 0, 1);
   $('flash-overlay').style.opacity = clamp(G.flashT / 1.0, 0, 1);
   $('scope-overlay').classList.toggle('hidden', !(G.scoped && G.me.alive));
   $('crosshair').style.display = (G.scoped || !G.me.alive) ? 'none' : '';
-  $('click-to-play').classList.toggle('hidden', G.locked || G.paused || G.buyOpen || G.settingsOpen || G.endOpen);
+  $('click-to-play').classList.toggle('hidden', G.locked || G.paused || G.buyOpen || G.settingsOpen || G.endOpen || G.invOpen);
 }
 
 // ---------- Loja ----------
@@ -615,6 +740,24 @@ function renderBuy() {
   setText('buy-money', '$' + money);
   const grid = $('buy-grid');
   grid.innerHTML = '';
+  const ag = agentOf(me ? me.agent : G.agent);
+  {
+    const col = document.createElement('div');
+    col.className = 'buy-cat';
+    col.innerHTML = `<h4>Habilidade (${ag.name})</h4>`;
+    const btn = document.createElement('button');
+    const have = G.inv.q || 0;
+    btn.className = 'buy-item' + (have >= ag.q.max ? ' owned' : '') + (money < ag.q.price ? ' poor' : '');
+    btn.innerHTML = `<span class="nm">[Q] ${ag.q.name} (${have}/${ag.q.max})</span><span class="pr">$${ag.q.price}</span><span class="ds">${ag.q.desc}</span>`;
+    btn.addEventListener('click', () => G.net.sendToHost({ t: 'buy', item: 'ab_q' }));
+    col.appendChild(btn);
+    const info = document.createElement('div');
+    info.className = 'buy-item';
+    info.style.cursor = 'default';
+    info.innerHTML = `<span class="nm">[E] ${ag.e.name}</span><span class="pr">GRÁTIS</span><span class="ds">${ag.e.desc} · recarga ${ag.e.cd}s</span>`;
+    col.appendChild(info);
+    grid.appendChild(col);
+  }
   for (const cat of SHOP) {
     const col = document.createElement('div');
     col.className = 'buy-cat';
@@ -686,16 +829,40 @@ function renderLobby() {
   for (const p of G.lobbyPlayers) {
     const li = document.createElement('li');
     li.textContent = p.name;
-    if (p.id === G.myId) li.classList.add('me');
+    const ag = agentOf(p.agent);
+    const at = document.createElement('span'); at.className = 'agent-tag'; at.textContent = ag.name; at.style.color = ag.color; li.appendChild(at);
+    if (p.id === G.myId) { li.classList.add('me'); G.agent = p.agent; }
     if (p.id === G.hostId) { const t = document.createElement('span'); t.className = 'host-tag'; t.textContent = 'HOST'; li.appendChild(t); }
     (p.side === 'ATK' ? atk : def).appendChild(li);
   }
   setText('lobby-code', G.code || '-----');
+  renderAgentCards();
   const isHost = G.myId && G.myId === G.hostId;
   $('btn-start').classList.toggle('hidden', !isHost);
   $('lobby-status').textContent = isHost
     ? `${G.lobbyPlayers.length} jogador(es) na sala. Mande o link pros amigos e clique em Iniciar.`
     : 'Aguardando o host iniciar a partida…';
+}
+
+function renderAgentCards() {
+  const box = $('agent-cards');
+  box.innerHTML = '';
+  for (const id of AGENT_LIST) {
+    const a = AGENTS[id];
+    const b = document.createElement('button');
+    b.className = 'agent-card' + (G.agent === id ? ' sel' : '');
+    b.style.setProperty('--ac', a.color);
+    b.innerHTML = `<span class="an">${a.name.toUpperCase()}</span><span class="ad">${a.desc}</span>` +
+      `<span class="ab-line"><b>Q</b>${a.q.name} — ${a.q.desc} ($${a.q.price})</span>` +
+      `<span class="ab-line"><b>E</b>${a.e.name} — ${a.e.desc} (recarga ${a.e.cd}s)</span>`;
+    b.addEventListener('click', () => {
+      G.agent = id;
+      try { localStorage.setItem('taticofps_agent', id); } catch (_) { /* ignore */ }
+      renderAgentCards();
+      if (G.net) G.net.sendToHost({ t: 'agent', agent: id });
+    });
+    box.appendChild(b);
+  }
 }
 
 function inviteLink() {
@@ -776,7 +943,7 @@ function createRoom() {
     G.hostId = G.myId;
     G.host = new HostGame(G.net);
     history.replaceState(null, '', location.pathname + '?sala=' + code);
-    G.net.sendToHost({ t: 'hello', name });
+    G.net.sendToHost({ t: 'hello', name, agent: G.agent, skins: G.skinInv.equipped });
   }, err => {
     setMenuBusy(false);
     $('menu-status').textContent = 'Erro ao criar sala: ' + (err.message || err.type || err);
@@ -795,7 +962,7 @@ function joinRoom() {
     G.code = code;
     G.myId = G.net.myId;
     $('menu-status').textContent = 'Conectado! Entrando…';
-    G.net.sendToHost({ t: 'hello', name });
+    G.net.sendToHost({ t: 'hello', name, agent: G.agent, skins: G.skinInv.equipped });
   }, err => {
     setMenuBusy(false);
     $('menu-status').textContent = 'Erro: ' + (err.message || err.type || err);
@@ -831,6 +998,8 @@ function exitMatchView() {
   $('scoreboard').classList.add('hidden');
   G.endOpen = false;
   clearRoundFx();
+  setBarriers(false);
+  syncDrops({});
   spikeObj.visible = false;
   for (const r of G.remotes.values()) { r.alive = false; r.group.visible = false; }
   if (document.pointerLockElement) document.exitPointerLock();
@@ -872,8 +1041,9 @@ function onMessage(m) {
       if (m.phase === 'live') {
         if (G.state) G.state.phase = 'live';
         G.timerLocal = RULES.roundTime;
-        banner('COMBATE!', 'Atacantes: plantem a Spike · Defensores: segurem os sites', 1600, 'warn');
+        banner('COMBATE!', 'As barreiras caíram · Atacantes: plantem a Spike', 1600, 'warn');
         audio.combat();
+        setBarriers(false);
         closeBuy();
       }
       break;
@@ -882,6 +1052,7 @@ function onMessage(m) {
       banner(win ? 'VITÓRIA' : 'DERROTA', m.reason, 4500, win ? 'win' : 'lose');
       audio.roundEnd(win);
       G.planting = null;
+      if (win) addCases(1, 'round vencido');
       break;
     }
     case 'halftime': G.halftimePending = true; break;
@@ -900,7 +1071,12 @@ function onMessage(m) {
     case 'kill': {
       addKillfeed(m);
       if (m.v === G.myId) onLocalDeath(m.k);
-      if (m.k === G.myId && m.v !== G.myId) audio.kill();
+      if (m.k === G.myId && m.v !== G.myId) {
+        audio.kill();
+        G.skinInv.kills++;
+        if (G.skinInv.kills % 3 === 0) addCases(1, '3 abates');
+        else saveInventory(G.skinInv);
+      }
       const r = G.remotes.get(m.v);
       if (r) r.alive = false;
       break;
@@ -941,6 +1117,11 @@ function onMessage(m) {
       spawnNade(m.k, m.o, m.v);
       audio.throwNade();
       break;
+    case 'ab': onAbility(m); break;
+    case 'gotWeapon':
+      G.ammo[m.w] = { mag: m.mag, reserve: m.res };
+      audio.pickup();
+      break;
     case 'left':
       addFeedText(m.name + ' saiu da partida');
       break;
@@ -957,16 +1138,20 @@ function onState(s) {
     const p = s.players[id];
     let r = G.remotes.get(id);
     if (!r) { r = new RemotePlayer(id, p.name); G.remotes.set(id, r); }
-    r.setInfo(p.name, s.sideOf[p.team], p.team === myT, p.alive);
+    r.setInfo(p.name, s.sideOf[p.team], p.team === myT, p.alive, p.agent);
   }
   for (const [id, r] of G.remotes) if (!s.players[id]) { r.dispose(); G.remotes.delete(id); }
 
   const me = s.players[G.myId];
   if (me) {
     G.me.hp = me.hp; G.me.armor = me.armor;
+    G.agent = me.agent || G.agent;
+    G.eCdLocal = me.eCd || 0;
     if (!me.alive && G.me.alive) onLocalDeath(null);
     syncInventory(me.inv);
   }
+  setBarriers(s.phase === 'buy');
+  syncDrops(s.drops);
   updateSpikeVisual();
   if (G.buyOpen) renderBuy();
   if (!$('scoreboard').classList.contains('hidden')) renderScoreboard();
@@ -987,6 +1172,7 @@ function ensureAmmo(id) {
 function syncInventory(inv) {
   G.inv = { ...inv };
   G.pendingNades = { smoke: 0, flash: 0 };
+  G.pendingQ = 0;
   if (inv.primary !== G.lastPrimary) {
     G.lastPrimary = inv.primary;
     if (inv.primary) { delete G.ammo[inv.primary]; ensureAmmo(inv.primary); if (G.me.alive) equip(inv.primary); }
@@ -996,6 +1182,16 @@ function syncInventory(inv) {
     if (inv.secondary) { delete G.ammo[inv.secondary]; ensureAmmo(inv.secondary); if (G.me.alive && !inv.primary) equip(inv.secondary); }
   }
   if (G.me.alive && G.weapon && !hasWeapon(G.weapon)) equip(bestWeapon());
+  if (G.me.alive && G.weapon && heldSkin(G.weapon) !== (vm.skin || null)) setViewModel(G.weapon, heldSkin(G.weapon));
+}
+
+// skin da arma que está na mão
+function heldSkin(id) {
+  if (!id) return null;
+  if (id === 'knife') return G.skinInv.equipped.knife || null;
+  if (id === G.inv.primary) return G.inv.pskin || null;
+  if (id === G.inv.secondary) return G.inv.sskin || null;
+  return null;
 }
 
 function onRoundStart(m) {
@@ -1025,7 +1221,9 @@ function onRoundStart(m) {
     if (r) { const a = m.spawns[id]; r.teleport(a[0], a[1], a[2], a[3]); r.alive = true; r.hiddenForSpec = false; }
   }
   G.timerLocal = RULES.buyTime;
+  G.eCdLocal = 0;
   if (G.state) G.state.phase = 'buy';
+  setBarriers(true);
   banner(G.halftimePending ? 'TROCA DE LADOS' : 'ROUND ' + m.round,
     (G.halftimePending ? 'Dinheiro resetado · ' : '') + 'Fase de compra — aperte B para abrir a loja', 2800, 'info');
   G.halftimePending = false;
@@ -1078,7 +1276,7 @@ function onRemoteShot(m) {
 // =====================================================================
 // CONTROLES
 // =====================================================================
-function overlayOpen() { return G.buyOpen || G.settingsOpen || G.paused || G.endOpen; }
+function overlayOpen() { return G.buyOpen || G.settingsOpen || G.paused || G.endOpen || G.invOpen; }
 
 document.addEventListener('keydown', e => {
   const tag = document.activeElement && document.activeElement.tagName;
@@ -1091,6 +1289,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.code === 'Escape') {
     if (G.settingsOpen) { closeSettings(); return; }
+    if (G.invOpen) { closeInventory(); return; }
     if (G.buyOpen) { closeBuy(); return; }
   }
   G.keys[e.code] = true;
@@ -1106,15 +1305,17 @@ document.addEventListener('keydown', e => {
     case 'Digit3': equip('knife'); break;
     case 'Digit4': if (hasWeapon('smoke')) equip('smoke'); break;
     case 'Digit5': if (hasWeapon('flash')) equip('flash'); break;
-    case 'KeyQ': if (hasWeapon(G.lastWeapon)) equip(G.lastWeapon); break;
-    case 'KeyE': tryStartAction(); break;
+    case 'KeyQ': useAbility('q'); break;
+    case 'KeyE': useAbility('e'); break;
+    case 'KeyF': if (!tryStartAction()) tryPickup(); break;
+    case 'KeyG': dropWeapon(); break;
   }
 });
 
 document.addEventListener('keyup', e => {
   G.keys[e.code] = false;
   if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
-  if (e.code === 'KeyE') stopAction();
+  if (e.code === 'KeyF') stopAction();
 });
 window.addEventListener('blur', () => { G.keys = {}; G.mouseDown = false; stopAction(); $('scoreboard').classList.add('hidden'); });
 
@@ -1149,12 +1350,13 @@ document.addEventListener('pointerlockchange', () => {
   if (!G.locked) {
     G.mouseDown = false; G.keys = {};
     stopAction();
-    if (G.inMatch && !G.buyOpen && !G.settingsOpen && !G.endOpen) showPause(true);
+    if (G.inMatch && !G.buyOpen && !G.settingsOpen && !G.endOpen && !G.invOpen) showPause(true);
   } else showPause(false);
 });
 
 window.addEventListener('beforeunload', e => {
-  if (G.net && !G.leaving) { e.preventDefault(); e.returnValue = ''; }
+  const inRoom = G.inMatch || $('screen-lobby').classList.contains('active');
+  if (G.net && !G.leaving && inRoom) { e.preventDefault(); e.returnValue = ''; }
 });
 
 // =====================================================================
@@ -1172,7 +1374,7 @@ function equip(id, silent = false) {
   G.scoped = false;
   G.triggerHeld = G.mouseDown;
   ensureAmmo(id);
-  setViewModel(id);
+  setViewModel(id, heldSkin(id));
   if (!silent) audio.equip();
 }
 
@@ -1208,10 +1410,121 @@ function canDefuse() {
   return Math.sqrt(dx * dx + dz * dz) < 2.0;
 }
 function tryStartAction() {
-  if (G.planting || !G.me.alive) return;
+  if (G.planting || !G.me.alive) return false;
   if (canPlant()) { G.planting = { kind: 'plant', start: now() }; G.net.sendToHost({ t: 'plant', on: true }); }
   else if (canDefuse()) { G.planting = { kind: 'defuse', start: now() }; G.net.sendToHost({ t: 'defuse', on: true }); }
-  if (G.planting) { G.me.vel.x = G.me.vel.z = 0; G.scoped = false; }
+  if (G.planting) { G.me.vel.x = G.me.vel.z = 0; G.scoped = false; return true; }
+  return false;
+}
+
+// ---------- pegar / largar armas ----------
+function tryPickup() {
+  if (!G.me.alive) return;
+  const d = nearestDrop();
+  if (!d) return;
+  const slot = WEAPONS[d.userData.w].slot;
+  const old = G.inv[slot];
+  const a = old ? G.ammo[old] : null;
+  G.net.sendToHost({ t: 'pickup', id: d.userData.id, mag: a ? a.mag : null, res: a ? a.reserve : null });
+}
+function dropWeapon() {
+  if (!G.me.alive || G.planting) return;
+  const w = G.weapon;
+  if (!w || (w !== G.inv.primary && w !== G.inv.secondary)) return;
+  const a = G.ammo[w];
+  G.net.sendToHost({ t: 'drop', w, mag: a ? a.mag : null, res: a ? a.reserve : null });
+  audio.equip();
+}
+
+// ---------- habilidades ----------
+function flatForward() {
+  const v = new THREE.Vector3(-Math.sin(G.me.yaw), 0, -Math.cos(G.me.yaw));
+  return v.normalize();
+}
+function useAbility(slot) {
+  const s = G.state;
+  if (!s || !G.me.alive || G.planting || !['buy', 'live', 'planted', 'end'].includes(s.phase)) return;
+  const ag = agentOf(G.agent);
+  const def = ag[slot];
+  const t = now();
+  if (slot === 'q' && (G.inv.q || 0) - G.pendingQ <= 0) { audio.denied(); toast(`Sem cargas de ${def.name} — compre na loja (B)`); return; }
+  if (slot === 'e' && G.eCdLocal > 0) { audio.denied(); return; }
+  const msg = { t: 'ab', slot };
+  const me = G.me;
+  switch (def.id) {
+    case 'dash': {
+      const k = G.keys;
+      const f = flatForward(), r = new THREE.Vector3(Math.cos(me.yaw), 0, -Math.sin(me.yaw));
+      const d = new THREE.Vector3();
+      if (k.KeyW) d.add(f); if (k.KeyS) d.sub(f); if (k.KeyD) d.add(r); if (k.KeyA) d.sub(r);
+      if (d.lengthSq() < 0.01) d.copy(f);
+      G.dashDir.copy(d.normalize());
+      G.dashUntil = t + 0.2;
+      audio.dash();
+      break;
+    }
+    case 'fury':
+      G.furyUntil = t + def.dur;
+      audio.ability();
+      break;
+    case 'smokecast': {
+      camera.getWorldDirection(_fwd);
+      const hit = castMap(camera.position, _fwd, 45);
+      const p = hit ? hit.point.clone().addScaledVector(_fwd, -0.6) : camera.position.clone().addScaledVector(_fwd, 45);
+      p.y = groundHeight(p.x, p.z, p.y + 0.3, 0.5, 0.1);
+      msg.pos = [r2(p.x), r2(p.y), r2(p.z)];
+      break;
+    }
+    case 'smokewall': {
+      const f = flatForward();
+      msg.o = [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z)];
+      msg.dir = [+f.x.toFixed(3), +f.z.toFixed(3)];
+      break;
+    }
+    case 'heal':
+      if (G.me.hp >= 100) { toast('Sua vida já está cheia'); return; }
+      break;
+    case 'wall': {
+      const f = flatForward();
+      const axis = Math.abs(f.z) >= Math.abs(f.x) ? 'x' : 'z';
+      const sx = axis === 'z' ? Math.sign(f.x) : 0, sz = axis === 'x' ? Math.sign(f.z) : 0;
+      msg.pos = [r2(me.pos.x + sx * 2.6), r2(me.pos.y), r2(me.pos.z + sz * 2.6)];
+      msg.axis = axis;
+      break;
+    }
+  }
+  if (slot === 'q') G.pendingQ++; else G.eCdLocal = def.cd;
+  G.net.sendToHost(msg);
+}
+
+function onAbility(m) {
+  const mine = m.id === G.myId;
+  const r = G.remotes.get(m.id);
+  const pos = r ? r.pos : null;
+  switch (m.kind) {
+    case 'dash': if (!mine && pos) audio.dash(pos); break;
+    case 'fury': if (!mine && pos) audio.ability(pos); break;
+    case 'smokecast':
+      setTimeout(() => spawnSmoke(new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2])), 300);
+      if (mine) audio.ability();
+      break;
+    case 'smokewall':
+      for (let i = 0; i < 8; i++) {
+        const x = m.o[0] + m.dir[0] * (2 + i * 2), z = m.o[2] + m.dir[1] * (2 + i * 2);
+        const y = groundHeight(x, z, m.o[1] + 0.5, 0.6, 0.1);
+        setTimeout(() => spawnSmoke(new THREE.Vector3(x, y, z), 0.55, m.dur), 120 * i);
+      }
+      audio.ability(mine ? null : pos);
+      break;
+    case 'heal':
+      if (mine) { G.healFlash = 1; audio.heal(); }
+      else if (pos) audio.ability(pos);
+      break;
+    case 'wall':
+      spawnWall(m.pos, m.axis, m.dur, m.wid);
+      audio.wallUp(new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]));
+      break;
+  }
 }
 function stopAction() {
   if (!G.planting) return;
@@ -1221,7 +1534,9 @@ function stopAction() {
 
 function updateMovement(dt) {
   const me = G.me, k = G.keys, s = G.state;
-  const frozen = !s || s.phase === 'buy' || s.phase === 'over' || !!G.planting || G.endOpen;
+  // na fase de compra dá pra andar dentro da base: as barreiras seguram todo mundo
+  const frozen = !s || s.phase === 'over' || !!G.planting || G.endOpen;
+  const t = now();
   const crouching = !!(k.ControlLeft || k.ControlRight || k.KeyC);
   me.crouchT = clamp(me.crouchT + (crouching ? 1 : -1) * dt * 8, 0, 1);
   const walking = !!(k.ShiftLeft || k.ShiftRight);
@@ -1244,22 +1559,33 @@ function updateMovement(dt) {
   if (walking) speed *= 0.5;
   if (me.crouchT > 0.5) speed *= 0.4;
   if (G.scoped) speed *= 0.6;
+  if (t < G.furyUntil) speed *= 1.25;
   if (frozen) speed = 0;
 
-  const accel = me.onGround ? 12 : 2;
-  const f = Math.min(1, dt * accel);
-  me.vel.x += (wx * speed - me.vel.x) * f;
-  me.vel.z += (wz * speed - me.vel.z) * f;
+  if (t < G.dashUntil && !frozen) {
+    me.vel.x = G.dashDir.x * 20;
+    me.vel.z = G.dashDir.z * 20;
+  } else {
+    const accel = me.onGround ? 12 : 2;
+    const f = Math.min(1, dt * accel);
+    me.vel.x += (wx * speed - me.vel.x) * f;
+    me.vel.z += (wz * speed - me.vel.z) * f;
+  }
 
   if (k.Space && me.onGround && !frozen && G.locked) {
     me.vel.y = JUMP_V; me.onGround = false; audio.jump();
   }
 
   const height = me.crouchT > 0.5 ? CROUCH_H : STAND_H;
-  const nx = me.pos.x + me.vel.x * dt;
-  if (!isBlocked(nx, me.pos.z, me.pos.y, height, PLAYER_RADIUS)) me.pos.x = nx; else me.vel.x = 0;
-  const nz = me.pos.z + me.vel.z * dt;
-  if (!isBlocked(me.pos.x, nz, me.pos.y, height, PLAYER_RADIUS)) me.pos.z = nz; else me.vel.z = 0;
+  // sub-passos: evita atravessar paredes finas em velocidade alta (investida)
+  const steps = Math.max(1, Math.ceil(Math.hypot(me.vel.x, me.vel.z) * dt / 0.2));
+  const sdt = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    const nx = me.pos.x + me.vel.x * sdt;
+    if (!isBlocked(nx, me.pos.z, me.pos.y, height, PLAYER_RADIUS)) me.pos.x = nx; else me.vel.x = 0;
+    const nz = me.pos.z + me.vel.z * sdt;
+    if (!isBlocked(me.pos.x, nz, me.pos.y, height, PLAYER_RADIUS)) me.pos.z = nz; else me.vel.z = 0;
+  }
 
   me.vel.y -= GRAVITY * dt;
   let ny = me.pos.y + me.vel.y * dt;
@@ -1274,11 +1600,11 @@ function updateMovement(dt) {
     me.onGround = false;
   }
   me.pos.y = ny;
-  if (me.pos.y < -20) { me.pos.set(0, 0, 34); me.vel.set(0, 0, 0); }
+  if (me.pos.y < -20) { me.pos.set(0, 0, 40); me.vel.set(0, 0, 0); }
 
   // passos (correndo faz barulho; Shift/agachado é silencioso)
   const hs = Math.hypot(me.vel.x, me.vel.z);
-  if (me.onGround && hs > 3.6) {
+  if (me.onGround && hs > 3.6 && !walking && me.crouchT < 0.5) {
     G.stepT -= dt;
     if (G.stepT <= 0) { audio.footstep(null, 0.5); G.stepT = 0.36; }
   } else G.stepT = Math.min(G.stepT, 0.1);
@@ -1306,7 +1632,7 @@ function enemyHitboxes() {
 
 function fireRay(dir, far) {
   raycaster.set(camera.position, dir); raycaster.far = far;
-  const hits = raycaster.intersectObjects([...world.meshes, ...enemyHitboxes()], false);
+  const hits = raycaster.intersectObjects([...solidMeshes(), ...enemyHitboxes()], false);
   return hits[0] || null;
 }
 
@@ -1348,7 +1674,7 @@ function tryFire(t, w) {
     vm.swing = 1;
     audio.knife(null);
     const hit = fireRay(_fwd, w.range);
-    if (hit && hit.object.userData.pid) {
+    if (hit && hit.object.userData.pid && G.state && G.state.phase !== 'buy') {
       const tp = hit.object.userData;
       G.net.sendToHost({ t: 'hit', target: tp.pid, zone: tp.zone, w: 'knife', dist: r2(hit.distance) });
       addImpact(hit.point, null, true);
@@ -1370,7 +1696,7 @@ function tryFire(t, w) {
   }
   G.triggerHeld = true;
   a.mag--;
-  G.nextFire = t + w.rate;
+  G.nextFire = t + w.rate / (t < G.furyUntil ? 1.25 : 1);
   G.lastShot = t;
   G.shotsFired++;
 
@@ -1398,8 +1724,10 @@ function tryFire(t, w) {
   if (hit) {
     const ud = hit.object.userData;
     if (ud && ud.pid) {
-      G.net.sendToHost({ t: 'hit', target: ud.pid, zone: ud.zone, w: G.weapon, dist: r2(hit.distance) });
-      addImpact(hit.point, null, true);
+      if (G.state && G.state.phase !== 'buy') { // na fase de compra ninguém toma dano
+        G.net.sendToHost({ t: 'hit', target: ud.pid, zone: ud.zone, w: G.weapon, dist: r2(hit.distance) });
+        addImpact(hit.point, null, true);
+      }
     } else {
       const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
       addImpact(hit.point, n);
@@ -1473,7 +1801,8 @@ function cycleSpectate() {
   G.spectateId = list[(i + 1) % list.length].id;
 }
 function spectateList() {
-  return [...G.remotes.values()].filter(r => r.alive).sort((a, b) => (b.ally ? 1 : 0) - (a.ally ? 1 : 0));
+  // só dá pra assistir aliados (assistir inimigo entregava a posição deles)
+  return [...G.remotes.values()].filter(r => r.alive && r.ally);
 }
 
 function updateSpectate(t) {
@@ -1491,7 +1820,7 @@ function updateSpectate(t) {
   if (!list.length) {
     camera.position.set(me.pos.x, me.pos.y + 4, me.pos.z);
     camera.rotation.set(-0.6, me.yaw + t * 0.1, 0);
-    info.textContent = 'Nenhum jogador vivo para observar';
+    info.textContent = 'Nenhum aliado vivo para observar';
     info.classList.remove('hidden');
     return;
   }
@@ -1501,14 +1830,14 @@ function updateSpectate(t) {
   camera.position.set(r.pos.x, r.pos.y + (r.crouch > 0.5 ? EYE_CROUCH : EYE_STAND), r.pos.z);
   camera.rotation.set(r.pitch, r.yaw, 0);
   if (camera.fov !== settings.fov) { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
-  info.textContent = `OBSERVANDO: ${r.name}${r.ally ? '' : ' (inimigo)'} · clique para trocar`;
+  info.textContent = `OBSERVANDO: ${r.name} · clique para trocar`;
   info.classList.remove('hidden');
 }
 
 function updateAction(t) {
   if (!G.planting) return;
   const ok = G.planting.kind === 'plant' ? (G.state && G.state.phase === 'live') : (G.state && G.state.phase === 'planted');
-  if (!ok || !G.keys.KeyE) { stopAction(); return; }
+  if (!ok || !G.keys.KeyF) { stopAction(); return; }
   const dur = G.planting.kind === 'plant' ? RULES.plantTime : RULES.defuseTime;
   // o host ainda não confirmou (posição chegou atrasada)? tenta de novo
   if (!G.planting.acked && t - G.planting.start > 0.4) {
@@ -1530,7 +1859,7 @@ function sendPos(t) {
   const mv = me.onGround && hs > 3.6 && !walking ? 2 : hs > 0.5 ? 1 : 0;
   G.net.sendToHost({
     t: 'pos', p: [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z)],
-    y: +me.yaw.toFixed(3), pi: +me.pitch.toFixed(3), c: me.crouchT > 0.5 ? 1 : 0, w: G.weapon, mv,
+    y: +me.yaw.toFixed(3), pi: +me.pitch.toFixed(3), c: me.crouchT > 0.5 ? 1 : 0, w: G.weapon, s: heldSkin(G.weapon), mv,
   });
 }
 
@@ -1568,6 +1897,8 @@ function updateGame(dt) {
   updateSpikeBeeps(dt);
 
   G.dmgFlash = Math.max(0, G.dmgFlash - dt * 1.5);
+  G.healFlash = Math.max(0, G.healFlash - dt * 1.2);
+  G.eCdLocal = Math.max(0, G.eCdLocal - dt);
   G.flashT = Math.max(0, G.flashT - dt);
   G.shake = Math.max(0, G.shake - dt);
   audio.setListener(camera.position.x, camera.position.y, camera.position.z, camera.rotation.y);
@@ -1577,7 +1908,7 @@ function updateGame(dt) {
 // Câmera girando em volta do mapa no menu
 function updateMenuCamera(t) {
   const a = t * 0.08;
-  camera.position.set(Math.sin(a) * 58, 38, Math.cos(a) * 58);
+  camera.position.set(Math.sin(a) * 72, 52, Math.cos(a) * 72);
   camera.lookAt(0, 0, -4);
   if (camera.fov !== settings.fov) { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
 }
@@ -1604,6 +1935,121 @@ function frame() {
   }
 }
 
+
+// =====================================================================
+// CAIXAS & SKINS
+// =====================================================================
+let toastTimer = null;
+function toast(text, ms = 2500) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+function addCases(n, reason) {
+  G.skinInv.cases += n;
+  saveInventory(G.skinInv);
+  toast(`🎁 +${n} caixa (${reason}) — abra em Caixas & Skins`);
+}
+
+function skinTileHTML(sk) {
+  const rc = RARITIES[sk.rarity].color;
+  return `<div class="skin-tile" style="--rc:${rc}"><div class="sw" style="background:${skinCss(sk.id)}"></div><div class="lb">${skinLabel(sk.id)}</div></div>`;
+}
+
+function renderInventory() {
+  const inv = G.skinInv;
+  $('inv-cases').textContent = `Caixas: ${inv.cases}`;
+  $('btn-open-case').disabled = inv.cases <= 0 || G.caseSpinning;
+  const grid = $('inv-grid');
+  grid.innerHTML = '';
+  if (!inv.owned.length) { grid.innerHTML = '<p class="tiny">Você ainda não tem skins. Abra uma caixa!</p>'; return; }
+  const order = Object.keys(RARITIES);
+  const owned = [...inv.owned].sort((a, b) => order.indexOf(SKIN_BY_ID[b].rarity) - order.indexOf(SKIN_BY_ID[a].rarity));
+  for (const id of owned) {
+    const sk = SKIN_BY_ID[id];
+    const eq = inv.equipped[sk.w] === id;
+    const div = document.createElement('div');
+    div.className = 'inv-item' + (eq ? ' eq' : '');
+    div.style.setProperty('--rc', RARITIES[sk.rarity].color);
+    div.innerHTML = `<div class="sw" style="background:${skinCss(id)}"></div><div class="lb">${skinLabel(id)}</div><div class="rr">${RARITIES[sk.rarity].name}</div>`;
+    const b = document.createElement('button');
+    b.className = 'btn small' + (eq ? ' primary' : '');
+    b.textContent = eq ? 'Equipada ✓' : 'Equipar';
+    b.addEventListener('click', () => {
+      if (inv.equipped[sk.w] === id) delete inv.equipped[sk.w]; else inv.equipped[sk.w] = id;
+      saveInventory(inv);
+      if (G.net) G.net.sendToHost({ t: 'skins', skins: inv.equipped });
+      if (G.me.alive && G.weapon === 'knife') setViewModel('knife', heldSkin('knife'));
+      renderInventory();
+    });
+    div.appendChild(b);
+    grid.appendChild(div);
+  }
+}
+
+function openInventory() {
+  G.invOpen = true;
+  $('inventory').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  renderInventory();
+}
+function closeInventory() {
+  if (G.caseSpinning) return;
+  G.invOpen = false;
+  $('inventory').classList.add('hidden');
+}
+
+function openCase() {
+  const inv = G.skinInv;
+  if (G.caseSpinning || inv.cases <= 0) return;
+  audio.init();
+  G.caseSpinning = true;
+  inv.cases--;
+  const win = rollSkin();
+  const dupe = inv.owned.includes(win.id);
+  if (!dupe) inv.owned.push(win.id);
+  saveInventory(inv);
+  renderInventory();
+  $('case-result').textContent = '';
+
+  const reel = $('reel');
+  const WIN_AT = 38, TILE = 128;
+  let html = '';
+  for (let i = 0; i < 46; i++) html += skinTileHTML(i === WIN_AT ? win : rollSkin());
+  reel.innerHTML = html;
+  reel.style.transition = 'none';
+  reel.style.transform = 'translateX(0px)';
+  void reel.offsetWidth;
+  const W = $('reel-window').clientWidth;
+  const offset = WIN_AT * TILE + 60 - W / 2 + (Math.random() - 0.5) * 80;
+  reel.style.transition = 'transform 5s cubic-bezier(0.08, 0.62, 0.12, 1)';
+  reel.style.transform = `translateX(${-offset}px)`;
+
+  // "tic tic tic" desacelerando
+  let delay = 40;
+  let elapsed = 0;
+  const tick = () => {
+    if (elapsed > 4800) return;
+    audio.caseTick();
+    delay *= 1.09;
+    elapsed += delay;
+    setTimeout(tick, delay);
+  };
+  tick();
+
+  setTimeout(() => {
+    G.caseSpinning = false;
+    const r = RARITIES[win.rarity];
+    const el = $('case-result');
+    el.innerHTML = `<span style="color:${r.color}">${r.name.toUpperCase()}</span> — ${skinLabel(win.id)}${dupe ? ' <span class="tiny">(repetida)</span>' : ''}`;
+    audio.caseReveal(['epica', 'lendaria', 'ouro'].includes(win.rarity));
+    renderInventory();
+  }, 5200);
+}
+
 // =====================================================================
 // INICIALIZAÇÃO
 // =====================================================================
@@ -1612,6 +2058,12 @@ function init() {
   applySettings();
 
   try { $('inp-name').value = localStorage.getItem('taticofps_name') || ''; } catch (_) { /* ignore */ }
+  try { const a = localStorage.getItem('taticofps_agent'); if (AGENTS[a]) G.agent = a; } catch (_) { /* ignore */ }
+  $('btn-inventory-menu').addEventListener('click', openInventory);
+  $('btn-inventory-lobby').addEventListener('click', openInventory);
+  $('btn-inventory-pause').addEventListener('click', openInventory);
+  $('btn-close-inv').addEventListener('click', closeInventory);
+  $('btn-open-case').addEventListener('click', openCase);
   const sala = new URLSearchParams(location.search).get('sala');
   if (sala) {
     $('inp-code').value = sala.toUpperCase().slice(0, 5);

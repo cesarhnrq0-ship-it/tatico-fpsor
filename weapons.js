@@ -2,6 +2,7 @@
 // weapons.js — Arsenal, loja, cálculo de dano e modelos 3D procedurais
 // =====================================================================
 import * as THREE from 'three';
+import { getSkinMaterial } from './skins.js';
 
 // Multiplicadores por região do corpo
 export const ZONE_MULT = { head: 4, body: 1, legs: 0.75 };
@@ -10,7 +11,7 @@ export const ZONE_MULT = { head: 4, body: 1, legs: 0.75 };
 export const WEAPONS = {
   knife: {
     id: 'knife', name: 'Faca', slot: 'melee', price: 0, damage: 50, rate: 0.45, range: 2.7,
-    auto: true, speed: 1.12, desc: 'Corpo a corpo · movimentação mais rápida',
+    auto: true, speed: 1.3, desc: 'Corpo a corpo · você corre 30% mais rápido',
   },
   classic: {
     id: 'classic', name: 'Pistola Inicial', slot: 'secondary', price: 0, damage: 26, rate: 0.16, auto: false,
@@ -100,12 +101,15 @@ function mat(color, metal = 0.5, rough = 0.5) {
 function part(g, w, h, d, x, y, z, color, metal, rough) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, metal, rough));
   m.position.set(x, y, z);
+  // partes claras/coloridas recebem a skin; cabos e canos escuros ficam iguais
+  const lum = (((color >> 16) & 255) * 0.3 + ((color >> 8) & 255) * 0.59 + (color & 255) * 0.11) / 255;
+  m.userData.skin = lum > 0.16;
   g.add(m);
   return m;
 }
 
 // Retorna um Group apontando para -Z. userData.muzzle = posição da boca do cano.
-export function buildWeaponModel(id) {
+export function buildWeaponModel(id, skinId = null) {
   const g = new THREE.Group();
   let muzzle = new THREE.Vector3(0, 0, -0.4);
   switch (id) {
@@ -183,7 +187,12 @@ export function buildWeaponModel(id) {
     default:
       part(g, 0.05, 0.05, 0.3, 0, 0, -0.1, 0x777777, 0.5, 0.5);
   }
-  g.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+  const skinMat = skinId ? getSkinMaterial(skinId) : null;
+  g.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true;
+    if (skinMat && o.userData.skin) o.material = skinMat;
+  });
   g.userData.muzzle = muzzle;
   return g;
 }

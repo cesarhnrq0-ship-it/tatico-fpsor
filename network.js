@@ -2,15 +2,15 @@
 // network.js — Rede P2P (PeerJS/WebRTC) + lógica autoritativa do HOST
 //
 // Arquitetura: topologia em estrela. Quem cria a sala é o HOST: ele roda
-// as regras (rounds, economia, dano, spike) e retransmite tudo. Os outros
-// jogadores (clientes) conectam direto no host via WebRTC. O servidor
-// público gratuito do PeerJS só é usado para "apresentar" os navegadores
-// (sinalização); depois disso o tráfego vai direto de PC para PC.
+// as regras (rounds, economia, dano, spike, habilidades, drops) e
+// retransmite tudo. Os outros jogadores conectam direto no host via WebRTC.
+// O servidor público gratuito do PeerJS só "apresenta" os navegadores.
 // =====================================================================
 import { WEAPONS, ARMOR, computeDamage, applyArmor } from './weapons.js';
 import { SITES, SPAWN_ZONES, inRect } from './map.js';
+import { AGENTS, agentOf } from './agents.js';
 
-const PREFIX = 'taticofps-br-v1-';
+const PREFIX = 'taticofps-br-v2-';
 const getPeer = () => window.Peer || (window.peerjs && window.peerjs.Peer);
 
 // Servidores STUN (gratuitos). Se algum amigo não conseguir conectar
@@ -27,8 +27,27 @@ export const RULES = {
   winRounds: 7, halfAfter: 6,
   startMoney: 800, maxMoney: 9000, killReward: 200, winReward: 3000,
   lossBase: 1900, lossStep: 500, lossMax: 2900, plantReward: 300, defuseReward: 300,
-  explosionRadius: 15,
+  explosionRadius: 15, healAmount: 60, healPerSec: 20,
 };
+
+const hnow = () => performance.now() / 1000;
+const isNum = v => typeof v === 'number' && isFinite(v);
+const isVec = (v, n) => Array.isArray(v) && v.length >= n && v.slice(0, n).every(isNum);
+
+// Timer que continua rodando mesmo com a aba do host minimizada
+// (setInterval normal é congelado pelo navegador em abas em segundo plano)
+function makeTicker(fn, ms) {
+  try {
+    const src = `setInterval(() => postMessage(0), ${ms});`;
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    w.onmessage = fn;
+    return () => w.terminate();
+  } catch (_) {
+    const id = setInterval(fn, ms);
+    return () => clearInterval(id);
+  }
+}
 
 // ---------------------------------------------------------------------
 // Transporte
@@ -38,8 +57,8 @@ export class Network {
     this.h = handlers;          // { onHostMessage(from,msg), onClientMessage(msg), onPeerLeave(id), onHostLost() }
     this.peer = null;
     this.isHost = false;
-    this.conns = new Map();     // (host) id -> DataConnection
-    this.hostConn = null;       // (cliente) conexão com o host
+    this.conns = new Map();
+    this.hostConn = null;
     this.myId = null;
     this.code = null;
   }
@@ -107,28 +126,23 @@ export class Network {
       conn.on('error', () => this.h.onHostLost());
     });
     peer.on('error', e => {
-      if (done && e.type !== 'peer-unavailable') { console.warn('[peer]', e); return; }
-      if (!done) {
-        done = true; clearTimeout(timer);
-        onError(e.type === 'peer-unavailable' ? new Error('Sala não encontrada. Confira o código.') : e);
-      }
+      if (done) { console.warn('[peer]', e); return; }
+      done = true; clearTimeout(timer);
+      onError(e.type === 'peer-unavailable' ? new Error('Sala não encontrada. Confira o código.') : e);
     });
   }
 
-  // Cliente → Host (o próprio host também usa isso, com entrega local)
   sendToHost(msg) {
     if (this.isHost) { const me = this.myId; queueMicrotask(() => this.h.onHostMessage(me, msg)); }
     else if (this.hostConn && this.hostConn.open) this.hostConn.send(msg);
   }
 
-  // Host → um jogador
   sendTo(id, msg) {
     if (id === this.myId) { queueMicrotask(() => this.h.onClientMessage(msg)); return; }
     const c = this.conns.get(id);
     if (c && c.open) c.send(msg);
   }
 
-  // Host → todos
   broadcast(msg, exceptId = null) {
     for (const [id, c] of this.conns) if (id !== exceptId && c.open) c.send(msg);
     if (this.myId !== exceptId) queueMicrotask(() => this.h.onClientMessage(msg));
@@ -156,12 +170,15 @@ export class HostGame {
     this.spike = { state: 'none', pos: null, carrier: null, site: null };
     this.planting = null;
     this.defusing = null;
+    this.drops = {};
+    this.dropSeq = 0;
+    this.abSeq = 0;
     this.lastHit = {};
     this.stateT = 0;
     this.snapT = 0;
     this.matchWinner = null;
     this.lastTick = performance.now();
-    this.interval = setInterval(() => this.tick(), 50);
+    this.stopTick = makeTicker(() => this.tick(), 50);
   }
 
   // ---------- utilidades ----------
@@ -174,22 +191,40 @@ export class HostGame {
     return c.T1 <= c.T2 ? 'T1' : 'T2';
   }
   dist(a, b) { const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return Math.sqrt(dx * dx + dy * dy + dz * dz); }
+  dist2d(a, b) { const dx = a[0] - b[0], dz = a[2] - b[2]; return Math.sqrt(dx * dx + dz * dz); }
 
-  freshInv() { return { primary: null, secondary: 'classic', smoke: 0, flash: 0, spike: false }; }
+  freshInv(p) {
+    return { primary: null, secondary: 'classic', smoke: 0, flash: 0, spike: false, q: 0, pskin: null, sskin: (p && p.skins && p.skins.classic) || null };
+  }
 
-  addPlayer(id, name) {
+  cleanSkins(s) {
+    const out = {};
+    if (s && typeof s === 'object') {
+      for (const k of Object.keys(s).slice(0, 12)) {
+        if (WEAPONS[k] && typeof s[k] === 'string' && s[k].length < 40) out[k] = s[k];
+      }
+    }
+    return out;
+  }
+
+  addPlayer(id, name, agent, skins) {
     if (this.players[id]) return;
-    this.players[id] = {
-      id, name: (name || 'Jogador').slice(0, 16), team: this.smallerTeam(),
-      hp: 100, armor: 0, money: RULES.startMoney, alive: false, inv: this.freshInv(),
-      k: 0, d: 0, pos: [0, 0, 0], yaw: 0, pitch: 0, crouch: 0, weapon: 'classic', mv: 0,
+    const p = {
+      id, name: String(name || 'Jogador').slice(0, 16), team: this.smallerTeam(),
+      agent: AGENTS[agent] ? agent : 'duelista', skins: this.cleanSkins(skins),
+      hp: 100, armor: 0, money: RULES.startMoney, alive: false, inv: null,
+      k: 0, d: 0, pos: [0, -50, 0], yaw: 0, pitch: 0, crouch: 0, weapon: 'classic', wskin: null, mv: 0,
+      eAt: 0, healing: null,
     };
+    p.inv = this.freshInv(p);
+    this.players[id] = p;
   }
 
   removePlayer(id) {
     const p = this.players[id];
     if (!p) return;
     if (p.inv.spike && p.alive) this.dropSpike(p);
+    if (p.alive) this.dropWeaponsOnDeath(p);
     if (this.planting && this.planting.id === id) this.planting = null;
     if (this.defusing && this.defusing.id === id) this.defusing = null;
     delete this.players[id];
@@ -204,7 +239,7 @@ export class HostGame {
     const p = this.players[id];
     switch (m.t) {
       case 'hello': {
-        this.addPlayer(id, m.name);
+        this.addPlayer(id, m.name, m.agent, m.skins);
         this.net.sendTo(id, { t: 'welcome', id, hostId: this.hostId, phase: this.phase });
         if (this.phase === 'lobby') this.broadcastLobby();
         else { this.net.sendTo(id, { t: 'matchStart' }); this.pushState(); }
@@ -214,6 +249,20 @@ export class HostGame {
         if (!p || this.phase !== 'lobby') return;
         p.team = this.teamOfSide(m.side === 'DEF' ? 'DEF' : 'ATK');
         this.broadcastLobby();
+        break;
+      }
+      case 'agent': {
+        if (!p || !AGENTS[m.agent]) return;
+        if (this.phase !== 'lobby') return;
+        p.agent = m.agent;
+        this.broadcastLobby();
+        break;
+      }
+      case 'skins': {
+        if (!p) return;
+        p.skins = this.cleanSkins(m.skins);
+        if (p.inv.secondary === 'classic') p.inv.sskin = p.skins.classic || null;
+        if (this.phase !== 'lobby') this.pushState();
         break;
       }
       case 'start': {
@@ -227,12 +276,13 @@ export class HostGame {
         break;
       }
       case 'pos': {
-        if (!p || !p.alive || !Array.isArray(m.p)) return;
-        p.pos = m.p; p.yaw = m.y; p.pitch = m.pi; p.crouch = m.c; p.weapon = m.w; p.mv = m.mv;
+        if (!p || !p.alive || !isVec(m.p, 3)) return;
+        p.pos = m.p; p.yaw = +m.y || 0; p.pitch = +m.pi || 0; p.crouch = m.c ? 1 : 0;
+        p.weapon = typeof m.w === 'string' ? m.w : null; p.wskin = typeof m.s === 'string' ? m.s : null; p.mv = m.mv | 0;
         break;
       }
       case 'shot': {
-        if (!p || !p.alive) return;
+        if (!p || !p.alive || !isVec(m.o, 3) || !isVec(m.d, 3)) return;
         this.net.broadcast({ t: 'shot', id, o: m.o, d: m.d, w: m.w }, id);
         break;
       }
@@ -240,8 +290,11 @@ export class HostGame {
       case 'buy': this.buy(id, m.item); break;
       case 'plant': this.plantReq(id, m.on); break;
       case 'defuse': this.defuseReq(id, m.on); break;
+      case 'ab': this.ability(id, m); break;
+      case 'drop': this.dropReq(id, m); break;
+      case 'pickup': this.pickupReq(id, m); break;
       case 'nade': {
-        if (!p || !p.alive) return;
+        if (!p || !p.alive || !isVec(m.o, 3) || !isVec(m.v, 3)) return;
         const k = m.k === 'flash' ? 'flash' : 'smoke';
         if (p.inv[k] <= 0) return;
         p.inv[k]--;
@@ -253,7 +306,7 @@ export class HostGame {
   }
 
   broadcastLobby() {
-    const players = this.list().map(p => ({ id: p.id, name: p.name, side: this.sideOf[p.team] }));
+    const players = this.list().map(p => ({ id: p.id, name: p.name, side: this.sideOf[p.team], agent: p.agent }));
     this.net.broadcast({ t: 'lobby', players, hostId: this.hostId });
   }
 
@@ -265,7 +318,7 @@ export class HostGame {
     this.lossStreak = { T1: 0, T2: 0 };
     this.matchWinner = null;
     for (const p of this.list()) {
-      p.money = RULES.startMoney; p.k = 0; p.d = 0; p.armor = 0; p.inv = this.freshInv(); p.alive = false;
+      p.money = RULES.startMoney; p.k = 0; p.d = 0; p.armor = 0; p.inv = this.freshInv(p); p.alive = false;
     }
     this.net.broadcast({ t: 'matchStart' });
     this.startRound();
@@ -275,6 +328,7 @@ export class HostGame {
     this.phase = 'lobby';
     this.planting = this.defusing = null;
     this.spike = { state: 'none', pos: null, carrier: null, site: null };
+    this.drops = {};
     for (const p of this.list()) p.alive = false;
     this.net.broadcast({ t: 'toLobby' });
     this.broadcastLobby();
@@ -286,6 +340,7 @@ export class HostGame {
     this.timer = RULES.buyTime;
     this.planting = this.defusing = null;
     this.spike = { state: 'none', pos: null, carrier: null, site: null };
+    this.drops = {};
 
     const spawns = {};
     for (const side of ['ATK', 'DEF']) {
@@ -294,17 +349,17 @@ export class HostGame {
       const members = this.list().filter(p => p.team === team);
       members.forEach((p, i) => {
         const n = members.length;
-        const x = zone.x0 + (zone.x1 - zone.x0) * ((i + 0.5) / n) + (Math.random() - 0.5) * 0.6;
-        const z = zone.z0 + Math.random() * (zone.z1 - zone.z0);
-        if (!p.alive) { p.armor = 0; }        // quem morreu perdeu o colete
+        const x = zone.x0 + 1 + (zone.x1 - zone.x0 - 2) * ((i + 0.5) / n) + (Math.random() - 0.5) * 0.5;
+        const z = zone.z0 + 1 + Math.random() * (zone.z1 - zone.z0 - 2);
+        if (!p.alive) p.armor = 0;
         p.alive = true; p.hp = 100;
+        p.eAt = 0; p.healing = null;
         p.inv.spike = false;
-        if (!p.inv.secondary) p.inv.secondary = 'classic';
+        if (!p.inv.secondary) { p.inv.secondary = 'classic'; p.inv.sskin = p.skins.classic || null; }
         p.pos = [x, 0, z]; p.yaw = zone.yaw;
         spawns[p.id] = [+x.toFixed(2), 0, +z.toFixed(2), zone.yaw];
       });
     }
-    // Spike para um atacante aleatório
     const atk = this.list().filter(p => this.sideOfPlayer(p) === 'ATK');
     if (atk.length) {
       const c = atk[Math.floor(Math.random() * atk.length)];
@@ -337,7 +392,7 @@ export class HostGame {
     this.sideOf = { T1: this.sideOf.T2, T2: this.sideOf.T1 };
     this.lossStreak = { T1: 0, T2: 0 };
     for (const p of this.list()) {
-      p.money = RULES.startMoney; p.armor = 0; p.inv = this.freshInv(); p.alive = false;
+      p.money = RULES.startMoney; p.armor = 0; p.inv = this.freshInv(p); p.alive = false;
     }
     this.net.broadcast({ t: 'halftime' });
   }
@@ -346,8 +401,8 @@ export class HostGame {
   applyHit(id, m) {
     const a = this.players[id], v = this.players[m.target];
     if (!a || !v || !a.alive || !v.alive) return;
-    if (!['live', 'planted', 'end'].includes(this.phase)) return;
-    if (a.team === v.team) return; // sem fogo amigo
+    if (!['live', 'planted', 'end'].includes(this.phase)) return; // nada de dano na fase de compra
+    if (a.team === v.team) return;
     const w = WEAPONS[m.w];
     if (!w || !w.damage) return;
     const owns = m.w === 'knife' || a.inv.primary === m.w || a.inv.secondary === m.w;
@@ -358,13 +413,13 @@ export class HostGame {
     if (dist > 260) return;
     const now = performance.now();
     const key = id + ':' + m.w;
-    if (this.lastHit[key] && now - this.lastHit[key] < w.rate * 1000 * 0.3) return;
+    if (this.lastHit[key] && now - this.lastHit[key] < w.rate * 1000 * 0.25) return;
     this.lastHit[key] = now;
 
     const dmg = computeDamage(m.w, zone, dist);
     const r = applyArmor(v.hp, v.armor, dmg);
     v.hp = Math.max(0, r.hp); v.armor = r.armor;
-    this.net.broadcast({ t: 'dmg', a: id, v: v.id, amount: dmg, zone, hp: v.hp, armor: v.armor, from: a.pos });
+    this.net.broadcast({ t: 'dmg', a: id, v: v.id, amount: dmg, zone, hp: Math.round(v.hp), armor: v.armor, from: a.pos });
     if (v.hp <= 0) this.kill(v, a, m.w, zone === 'head');
     else this.pushState();
   }
@@ -374,8 +429,10 @@ export class HostGame {
     victim.alive = false;
     victim.hp = 0;
     victim.d++;
+    victim.healing = null;
     if (victim.inv.spike) this.dropSpike(victim);
-    victim.inv = this.freshInv();
+    this.dropWeaponsOnDeath(victim);
+    victim.inv = this.freshInv(victim);
     victim.armor = 0;
     if (this.planting && this.planting.id === victim.id) this.planting = null;
     if (this.defusing && this.defusing.id === victim.id) this.defusing = null;
@@ -393,6 +450,65 @@ export class HostGame {
     this.spike = { state: 'dropped', pos: [p.pos[0], Math.max(0, p.pos[1]), p.pos[2]], carrier: null, site: null };
   }
 
+  // ---------- armas no chão ----------
+  addDrop(w, skin, pos, mag = null, res = null, noPickBy = null) {
+    const id = 'd' + (++this.dropSeq);
+    this.drops[id] = {
+      w, skin: skin || null, pos: [+pos[0].toFixed(2), Math.max(0, +pos[1].toFixed(2)), +pos[2].toFixed(2)],
+      mag, res, noPickBy, noPickUntil: noPickBy ? hnow() + 1.5 : 0,
+    };
+    return id;
+  }
+
+  dropWeaponsOnDeath(p) {
+    const jitter = () => (Math.random() - 0.5) * 0.8;
+    if (p.inv.primary) this.addDrop(p.inv.primary, p.inv.pskin, [p.pos[0] + jitter(), p.pos[1], p.pos[2] + jitter()]);
+    if (p.inv.secondary && p.inv.secondary !== 'classic') this.addDrop(p.inv.secondary, p.inv.sskin, [p.pos[0] + jitter(), p.pos[1], p.pos[2] + jitter()]);
+  }
+
+  clampAmmo(w, mag, res) {
+    const W = WEAPONS[w];
+    if (!W || !W.mag || !isNum(mag) || !isNum(res)) return [null, null];
+    return [Math.max(0, Math.min(W.mag, mag | 0)), Math.max(0, Math.min(W.reserve, res | 0))];
+  }
+
+  dropReq(id, m) {
+    const p = this.players[id];
+    if (!p || !p.alive || this.phase === 'over') return;
+    const slot = p.inv.primary === m.w ? 'primary' : p.inv.secondary === m.w ? 'secondary' : null;
+    if (!slot) return;
+    const skin = slot === 'primary' ? p.inv.pskin : p.inv.sskin;
+    const [mag, res] = this.clampAmmo(m.w, m.mag, m.res);
+    const f = [-Math.sin(p.yaw), -Math.cos(p.yaw)];
+    this.addDrop(m.w, skin, [p.pos[0] + f[0] * 1.4, p.pos[1], p.pos[2] + f[1] * 1.4], mag, res, id);
+    p.inv[slot] = null;
+    if (slot === 'primary') p.inv.pskin = null; else p.inv.sskin = null;
+    this.pushState();
+  }
+
+  giveDrop(p, dropId) {
+    const d = this.drops[dropId];
+    const slot = WEAPONS[d.w].slot;
+    p.inv[slot] = d.w;
+    if (slot === 'primary') p.inv.pskin = d.skin; else p.inv.sskin = d.skin;
+    delete this.drops[dropId];
+    this.pushState();
+    if (d.mag !== null) this.net.sendTo(p.id, { t: 'gotWeapon', w: d.w, mag: d.mag, res: d.res });
+  }
+
+  pickupReq(id, m) {
+    const p = this.players[id], d = this.drops[m.id];
+    if (!p || !p.alive || !d || this.phase === 'over') return;
+    if (this.dist2d(p.pos, d.pos) > 2.4 || Math.abs(p.pos[1] - d.pos[1]) > 1.6) return;
+    const slot = WEAPONS[d.w].slot;
+    const old = p.inv[slot];
+    if (old) {
+      const [mag, res] = this.clampAmmo(old, m.mag, m.res);
+      this.addDrop(old, slot === 'primary' ? p.inv.pskin : p.inv.sskin, [p.pos[0], p.pos[1], p.pos[2]], mag, res, id);
+    }
+    this.giveDrop(p, m.id);
+  }
+
   checkElimination() {
     if (!['live', 'planted'].includes(this.phase)) return;
     const atkT = this.teamOfSide('ATK'), defT = this.teamOfSide('DEF');
@@ -405,6 +521,40 @@ export class HostGame {
     if (this.phase === 'live' && atkTotal > 0 && atkAlive === 0) { this.endRound(defT, 'Atacantes eliminados'); }
   }
 
+  // ---------- habilidades ----------
+  ability(id, m) {
+    const p = this.players[id];
+    if (!p || !p.alive || !['buy', 'live', 'planted', 'end'].includes(this.phase)) return;
+    const ag = agentOf(p.agent);
+    const slot = m.slot === 'e' ? 'e' : 'q';
+    const now = hnow();
+    if (slot === 'q' && p.inv.q <= 0) return;
+    if (slot === 'e' && now < p.eAt) return;
+    const def = ag[slot];
+    const out = { t: 'ab', id, kind: def.id };
+    switch (def.id) {
+      case 'dash': break;
+      case 'fury': out.dur = def.dur; break;
+      case 'smokecast':
+        if (!isVec(m.pos, 3) || this.dist(m.pos, p.pos) > 52) return;
+        out.pos = m.pos; break;
+      case 'smokewall':
+        if (!isVec(m.o, 3) || !isVec(m.dir, 2) || this.dist2d(m.o, p.pos) > 4) return;
+        out.o = m.o; out.dir = m.dir; out.dur = def.dur; break;
+      case 'heal':
+        if (p.hp >= 100) return;
+        p.healing = { left: RULES.healAmount };
+        break;
+      case 'wall':
+        if (!isVec(m.pos, 3) || this.dist2d(m.pos, p.pos) > 6) return;
+        out.pos = m.pos; out.axis = m.axis === 'z' ? 'z' : 'x'; out.dur = def.dur; out.wid = 'w' + (++this.abSeq); break;
+      default: return;
+    }
+    if (slot === 'q') p.inv.q--; else p.eAt = now + def.cd;
+    this.net.broadcast(out);
+    this.pushState();
+  }
+
   // ---------- economia ----------
   buy(id, item) {
     const p = this.players[id];
@@ -413,7 +563,12 @@ export class HostGame {
     if (this.phase !== 'buy') return fail('Só dá pra comprar na fase de compra.');
     if (!p.alive) return fail('Você está morto.');
     const w = WEAPONS[item], ar = ARMOR[item];
-    if (ar) {
+    if (item === 'ab_q') {
+      const q = agentOf(p.agent).q;
+      if (p.inv.q >= q.max) return fail('Limite de cargas atingido.');
+      if (p.money < q.price) return fail('Dinheiro insuficiente.');
+      p.money -= q.price; p.inv.q++;
+    } else if (ar) {
       if (p.armor >= ar.value) return fail('Você já tem esse colete.');
       if (p.money < ar.price) return fail('Dinheiro insuficiente.');
       p.money -= ar.price; p.armor = ar.value;
@@ -424,7 +579,13 @@ export class HostGame {
     } else if (w && (w.slot === 'primary' || w.slot === 'secondary')) {
       if (p.inv[w.slot] === item) return fail('Você já tem essa arma.');
       if (p.money < w.price) return fail('Dinheiro insuficiente.');
-      p.money -= w.price; p.inv[w.slot] = item;
+      p.money -= w.price;
+      const old = p.inv[w.slot];
+      if (old && old !== 'classic') { // a arma antiga cai no chão (dá pra passar pro amigo)
+        this.addDrop(old, w.slot === 'primary' ? p.inv.pskin : p.inv.sskin, [p.pos[0], p.pos[1], p.pos[2]], null, null, id);
+      }
+      p.inv[w.slot] = item;
+      if (w.slot === 'primary') p.inv.pskin = p.skins[item] || null; else p.inv.sskin = p.skins[item] || null;
     } else return fail('Item inválido.');
     this.net.sendTo(id, { t: 'buyOk', item });
     this.pushState();
@@ -447,7 +608,7 @@ export class HostGame {
     if (!p) return;
     if (!on) { if (this.defusing && this.defusing.id === id) { this.defusing = null; this.net.broadcast({ t: 'act', id, kind: 'defuse', on: false }); } return; }
     if (this.phase !== 'planted' || !p.alive || this.sideOfPlayer(p) !== 'DEF' || this.defusing) return;
-    if (this.dist(p.pos, this.spike.pos) > 2.2) return;
+    if (this.dist(p.pos, this.spike.pos) > 2.4) return;
     this.defusing = { id, t: 0, pos: p.pos.slice() };
     this.net.broadcast({ t: 'act', id, kind: 'defuse', on: true });
   }
@@ -481,7 +642,7 @@ export class HostGame {
       }
     }
 
-    // Progresso de plantar
+    // plantar
     if (this.planting) {
       const p = this.players[this.planting.id];
       if (!p || !p.alive || this.phase !== 'live' || this.dist2d(p.pos, this.planting.pos) > 0.8) {
@@ -492,7 +653,7 @@ export class HostGame {
         if (this.planting.t >= RULES.plantTime) this.completePlant(p);
       }
     }
-    // Progresso de desarmar
+    // desarmar
     if (this.defusing) {
       const p = this.players[this.defusing.id];
       if (!p || !p.alive || this.phase !== 'planted' || this.dist2d(p.pos, this.defusing.pos) > 0.8) {
@@ -509,35 +670,56 @@ export class HostGame {
       }
     }
 
-    // Pegar spike do chão
-    if (this.spike.state === 'dropped' && (this.phase === 'live' || this.phase === 'buy')) {
-      for (const p of this.list()) {
-        if (p.alive && this.sideOfPlayer(p) === 'ATK' && this.dist2d(p.pos, this.spike.pos) < 1.6 && Math.abs(p.pos[1] - this.spike.pos[1]) < 1.5) {
-          p.inv.spike = true;
-          this.spike = { state: 'carried', pos: null, carrier: p.id, site: null };
-          this.net.broadcast({ t: 'spikePick', id: p.id });
-          this.pushState();
-          break;
+    // cura da Sentinela
+    for (const p of this.list()) {
+      if (!p.healing) continue;
+      if (!p.alive) { p.healing = null; continue; }
+      const amt = Math.min(p.healing.left, RULES.healPerSec * dt);
+      p.hp = Math.min(100, p.hp + amt);
+      p.healing.left -= amt;
+      if (p.healing.left <= 0 || p.hp >= 100) p.healing = null;
+    }
+
+    if (this.phase !== 'over') {
+      // pegar spike do chão
+      if (this.spike.state === 'dropped' && (this.phase === 'live' || this.phase === 'buy')) {
+        for (const p of this.list()) {
+          if (p.alive && this.sideOfPlayer(p) === 'ATK' && this.dist2d(p.pos, this.spike.pos) < 1.6 && Math.abs(p.pos[1] - this.spike.pos[1]) < 1.5) {
+            p.inv.spike = true;
+            this.spike = { state: 'carried', pos: null, carrier: p.id, site: null };
+            this.net.broadcast({ t: 'spikePick', id: p.id });
+            this.pushState();
+            break;
+          }
+        }
+      }
+      // pegar arma do chão automaticamente (se o espaço estiver vazio)
+      const tnow = hnow();
+      for (const did of Object.keys(this.drops)) {
+        const d = this.drops[did];
+        const slot = WEAPONS[d.w].slot;
+        for (const p of this.list()) {
+          if (!p.alive || p.inv[slot]) continue;
+          if (d.noPickBy === p.id && tnow < d.noPickUntil) continue;
+          if (this.dist2d(p.pos, d.pos) < 1.3 && Math.abs(p.pos[1] - d.pos[1]) < 1.5) { this.giveDrop(p, did); break; }
         }
       }
     }
 
-    // Snapshots de posição (20/s) e estado (4/s)
+    // snapshots de posição (20/s) e estado (4/s)
     this.snapT += dt;
     if (this.snapT >= 0.05) {
       this.snapT = 0;
       const ps = {};
       for (const p of this.list()) {
         if (!p.alive) continue;
-        ps[p.id] = [p.pos[0], p.pos[1], p.pos[2], p.yaw, p.pitch, p.crouch, p.weapon, p.mv];
+        ps[p.id] = [p.pos[0], p.pos[1], p.pos[2], p.yaw, p.pitch, p.crouch, p.weapon, p.mv, p.wskin];
       }
       this.net.broadcast({ t: 'snap', p: ps });
     }
     this.stateT += dt;
     if (this.stateT >= 0.25) this.pushState();
   }
-
-  dist2d(a, b) { const dx = a[0] - b[0], dz = a[2] - b[2]; return Math.sqrt(dx * dx + dz * dz); }
 
   completePlant(p) {
     const site = this.planting.site;
@@ -563,14 +745,20 @@ export class HostGame {
 
   pushState() {
     this.stateT = 0;
+    const now = hnow();
     const players = {};
     for (const p of this.list()) {
-      players[p.id] = { name: p.name, team: p.team, hp: p.hp, armor: p.armor, money: p.money, alive: p.alive, inv: p.inv, k: p.k, d: p.d };
+      players[p.id] = {
+        name: p.name, team: p.team, hp: Math.round(p.hp), armor: p.armor, money: p.money, alive: p.alive,
+        inv: p.inv, k: p.k, d: p.d, agent: p.agent, eCd: Math.max(0, +(p.eAt - now).toFixed(1)),
+      };
     }
+    const drops = {};
+    for (const id in this.drops) { const d = this.drops[id]; drops[id] = { w: d.w, skin: d.skin, pos: d.pos }; }
     this.net.broadcast({
       t: 'state', phase: this.phase, timer: Math.max(0, this.timer), round: this.round,
       score: this.score, sideOf: this.sideOf, players, hostId: this.hostId,
-      spike: this.spike,
+      spike: this.spike, drops,
       planting: this.planting ? { id: this.planting.id, prog: this.planting.t / RULES.plantTime } : null,
       defusing: this.defusing ? { id: this.defusing.id, prog: this.defusing.t / RULES.defuseTime } : null,
     });

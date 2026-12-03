@@ -271,4 +271,43 @@ export class AudioSys {
     const notes = win ? [523, 659, 784, 1046] : [392, 330, 262];
     notes.forEach((f, i) => this._tone(out, { type: 'triangle', freq: f, dur: 0.3, gain: 0.25, delay: i * 0.13 }));
   }
+  // ---------- HABILIDADES / SKINS ----------
+  dash(pos = null) {
+    const out = this._out(pos, 40, 0.8); if (!out) return;
+    this._noise(out, { dur: 0.3, type: 'bandpass', freq: 600, freqEnd: 3000, Q: 1.2, gain: 0.6, attack: 0.01 });
+  }
+
+  ability(pos = null) {
+    const out = this._out(pos, 50, 0.7); if (!out) return;
+    this._tone(out, { type: 'sine', freq: 520, freqEnd: 1040, dur: 0.25, gain: 0.25 });
+    this._noise(out, { dur: 0.25, type: 'bandpass', freq: 1800, Q: 3, gain: 0.15 });
+  }
+
+  heal() {
+    const out = this._out(null); if (!out) return;
+    [660, 880, 1100].forEach((f, i) => this._tone(out, { type: 'sine', freq: f, dur: 0.25, gain: 0.15, delay: i * 0.08 }));
+  }
+
+  wallUp(pos) {
+    const out = this._out(pos, 60, 1); if (!out) return;
+    this._noise(out, { dur: 0.6, type: 'lowpass', freq: 400, freqEnd: 1600, gain: 0.7, attack: 0.02 });
+    this._tone(out, { type: 'sawtooth', freq: 80, freqEnd: 160, dur: 0.5, gain: 0.2 });
+  }
+
+  caseTick() {
+    const out = this._out(null); if (!out) return;
+    this._tone(out, { type: 'square', freq: 1500, dur: 0.02, gain: 0.07 });
+  }
+
+  caseReveal(rare = false) {
+    const out = this._out(null); if (!out) return;
+    const notes = rare ? [523, 659, 784, 1046, 1318] : [523, 784];
+    notes.forEach((f, i) => this._tone(out, { type: 'triangle', freq: f, dur: 0.35, gain: 0.25, delay: i * 0.1 }));
+  }
+
+  pickup() {
+    const out = this._out(null); if (!out) return;
+    this._noise(out, { dur: 0.1, type: 'bandpass', freq: 1400, Q: 3, gain: 0.35 });
+    this._tone(out, { type: 'triangle', freq: 900, dur: 0.06, gain: 0.15, delay: 0.05 });
+  }
 }

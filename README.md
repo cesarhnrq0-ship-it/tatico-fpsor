@@ -18,6 +18,8 @@ FPS 3D estilo Valorant/CS:GO feito com **Three.js** + **PeerJS (WebRTC)**. Roda 
 | `map.js` | Mapa procedural, texturas em canvas, colisão |
 | `weapons.js` | Arsenal, loja, dano e modelos 3D das armas |
 | `audio.js` | Sons procedurais com a Web Audio API |
+| `agents.js` | Classes e habilidades |
+| `skins.js` | Caixas de skin e skins |
 
 ## Publicar no GitHub Pages
 1. Crie um repositório **público** em https://github.com/new (ex.: `tatico-fps`).
@@ -29,7 +31,15 @@ FPS 3D estilo Valorant/CS:GO feito com **Three.js** + **PeerJS (WebRTC)**. Roda 
 > Para testar sozinho antes, abra o link em duas abas: crie a sala numa e entre na outra.
 
 ## Controles
-WASD mover · Espaço pular · Shift andar em silêncio · **C** (ou Ctrl) agachar · R recarregar · B loja · E (segurar) plantar/desarmar · 1/2/3 primária/pistola/faca · 4 fumaça · 5 flash · Q última arma · roda do mouse troca de arma · botão direito: zoom da sniper · Tab placar · Esc pausa.
+WASD mover · Espaço pular · Shift andar em silêncio · **C** (ou Ctrl) agachar · R recarregar · B loja · **Q / E habilidades** · **F** (segurar) plantar/desarmar · **F** pegar arma do chão · **G** largar arma · 1/2/3 primária/pistola/faca · 4 fumaça · 5 flash · roda do mouse troca de arma · botão direito: zoom da sniper · Tab placar · Esc pausa.
+
+## Classes
+- **Duelista:** Q Investida (avanço rápido, $150) · E Adrenalina (+25% velocidade e cadência por 6 s, recarga de 35 s)
+- **Controlador:** Q Nuvem (fumaça onde você mira, $100) · E Cortina (parede de fumaça, recarga de 45 s)
+- **Sentinela:** Q Cura (+60 de vida, $200) · E Barreira (muro que bloqueia tiros por 12 s, recarga de 40 s)
+
+## Mapa
+Mapa "Deserto", com layout inspirado na Dust 2: Long A, Catwalk, Meio, Túneis e os sites A e B. Na fase de compra, barreiras seguram cada time na sua base.
 
 > Prefira **C** para agachar: Ctrl+W fecha a aba no navegador (o jogo pede confirmação antes de sair).
 

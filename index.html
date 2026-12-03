@@ -34,13 +34,17 @@
         <button id="btn-join" class="btn">Entrar</button>
       </div>
 
-      <button id="btn-settings-menu" class="btn ghost">⚙ Configurações / Mira</button>
+      <div class="row">
+        <button id="btn-inventory-menu" class="btn ghost grow">🎁 Caixas &amp; Skins</button>
+        <button id="btn-settings-menu" class="btn ghost grow">⚙ Config / Mira</button>
+      </div>
       <p id="menu-status" class="status"></p>
 
       <div class="controls-help">
-        <b>Controles:</b> WASD mover · Espaço pular · Shift andar silencioso · Ctrl/C agachar ·
-        R recarregar · B loja · E plantar/desarmar (segurar) · 1 primária · 2 pistola · 3 faca ·
-        4 fumaça · 5 flash · Q última arma · Botão direito: zoom (sniper) · Tab placar · Esc pausa
+        <b>Controles:</b> WASD mover · Espaço pular · Shift andar silencioso · C (ou Ctrl) agachar ·
+        R recarregar · B loja · <b>Q / E habilidades</b> · F (segurar) plantar/desarmar · F pegar arma do chão ·
+        G largar arma · 1 primária · 2 pistola · 3 faca · 4 fumaça · 5 flash · Botão direito: zoom (sniper) ·
+        Tab placar · Esc pausa
       </div>
     </div>
   </div>
@@ -52,6 +56,10 @@
       <div class="room-code-box">
         Código da sala: <strong id="lobby-code">-----</strong>
         <button id="btn-copy-link" class="btn small">Copiar link de convite</button>
+      </div>
+      <div class="agent-pick">
+        <h3>Escolha sua classe</h3>
+        <div id="agent-cards"></div>
       </div>
       <div class="teams">
         <div class="team atk">
@@ -65,7 +73,10 @@
           <button id="btn-join-def" class="btn">Entrar nos Defensores</button>
         </div>
       </div>
-      <button id="btn-start" class="btn primary big">Iniciar Partida</button>
+      <div class="row">
+        <button id="btn-inventory-lobby" class="btn ghost grow">🎁 Caixas &amp; Skins</button>
+        <button id="btn-start" class="btn primary big grow">Iniciar Partida</button>
+      </div>
       <p id="lobby-status" class="status"></p>
       <p class="tiny">Vence quem fizer 7 rounds. Troca de lados após o round 6.</p>
     </div>
@@ -103,6 +114,11 @@
     </div>
 
     <div id="hud-money">$800</div>
+    <div id="hud-abilities">
+      <div class="ab" id="ab-q"><span class="key">Q</span><span class="nm" id="ab-q-nm"></span><span class="st" id="ab-q-st"></span></div>
+      <div class="ab" id="ab-e"><span class="key">E</span><span class="nm" id="ab-e-nm"></span><span class="st" id="ab-e-st"></span></div>
+    </div>
+    <div id="hud-agent"></div>
     <div id="hud-spike" class="hidden">◆ VOCÊ ESTÁ COM A SPIKE</div>
     <div id="hint"></div>
 
@@ -113,6 +129,8 @@
 
     <div id="banner" class="hidden"><div id="banner-title"></div><div id="banner-sub"></div></div>
     <div id="damage-vignette"></div>
+    <div id="fury-overlay"></div>
+    <div id="heal-overlay"></div>
     <div id="smoke-overlay"></div>
     <div id="flash-overlay"></div>
     <div id="scope-overlay" class="hidden"><div class="scope-ring"></div></div>
@@ -152,6 +170,7 @@
       <button id="btn-resume" class="btn primary">Voltar ao jogo</button>
       <button id="btn-settings-pause" class="btn">Configurações / Mira</button>
       <button id="btn-copy-link2" class="btn">Copiar link da sala</button>
+      <button id="btn-inventory-pause" class="btn">🎁 Caixas &amp; Skins</button>
       <button id="btn-leave" class="btn danger">Sair da partida</button>
     </div>
   </div>
@@ -174,6 +193,27 @@
       <button id="btn-close-settings" class="btn primary">Salvar e fechar</button>
     </div>
   </div>
+
+  <!-- ===================== CAIXAS & SKINS ===================== -->
+  <div id="inventory" class="hidden">
+    <div class="inv-card">
+      <div class="inv-head">
+        <h2>CAIXAS &amp; SKINS</h2>
+        <div id="inv-cases"></div>
+        <button id="btn-close-inv" class="btn small">Fechar</button>
+      </div>
+      <p class="tiny">Ganhe caixas vencendo rounds (+1) e a cada 3 abates (+1). As skins ficam salvas neste navegador e os outros jogadores veem a sua arma com skin.</p>
+      <div class="case-box">
+        <div id="reel-window"><div id="reel"></div><div class="reel-marker"></div></div>
+        <div id="case-result"></div>
+        <button id="btn-open-case" class="btn primary big">Abrir Caixa Tática</button>
+      </div>
+      <h3>Suas skins</h3>
+      <div id="inv-grid"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
 
   <!-- ===================== FIM DE PARTIDA ===================== -->
   <div id="match-end" class="hidden">
