@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Tático FPS">
+  <meta name="theme-color" content="#0d1117">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <title>Tático FPS — Multiplayer no navegador</title>
   <style>
 /* ============ BASE ============ */
@@ -497,6 +502,13 @@ body.touch #banner-title { font-size: 9vh; }
 body.touch #banner-sub { font-size: 3.5vh; }
 body.touch #crosshair { transform: scale(0.85); }
 
+/* ============ v12: TELA CHEIA NO CELULAR (app na Tela de Início) ============ */
+#ios-tip { background: rgba(255,207,90,0.12); border: 1px solid #ffcf5a; border-radius: 6px; padding: 10px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 8px; }
+#ios-tip.hidden { display: none; }
+/* respeita o entalhe (notch) da tela quando abre como app */
+body.touch #hud, body.touch #touch-ui { left: env(safe-area-inset-left); right: env(safe-area-inset-right); }
+html, body { background: #0d1117; }
+
 </style>
   <!-- PeerJS (WebRTC P2P) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -534,6 +546,10 @@ body.touch #crosshair { transform: scale(0.85); }
       </div>
       <button id="btn-training" class="btn ghost">🎯 Treino de Mira (sozinho)</button>
       <p id="menu-status" class="status"></p>
+      <div id="ios-tip" class="hidden">
+        <b>📱 Jogar em tela cheia no iPhone:</b> no Safari toque em <b>Compartilhar ⬆️ → Adicionar à Tela de Início</b> e abra o jogo pelo ícone. Assim as barras do navegador somem.
+        <button id="ios-tip-close" class="btn small">Entendi</button>
+      </div>
 
       <div class="controls-help">
         <b>Controles:</b> WASD mover · Espaço pular · Shift andar silencioso · C agachar ·
@@ -6913,6 +6929,12 @@ function initTouch() {
 // =====================================================================
 function init() {
   initTouch();
+  // iPhone/iPad no Safari não deixa site ficar em tela cheia: só instalando na Tela de Início
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches);
+  let tipSeen = false; try { tipSeen = localStorage.getItem('taticofps_iostip') === '1'; } catch (_) { /* ignore */ }
+  if (isIOS && !standalone && !tipSeen) $('ios-tip').classList.remove('hidden');
+  $('ios-tip-close').addEventListener('click', () => { $('ios-tip').classList.add('hidden'); try { localStorage.setItem('taticofps_iostip', '1'); } catch (_) { /* ignore */ } });
   if (TOUCH.on && !localStorage.getItem(SKEY)) { settings.quality = 'baixo'; settings.fov = 70; }
   bindSettings();
   applySettings();
