@@ -449,6 +449,54 @@ body.touch #bottom-right { left: 8px; right: auto; top: 232px; text-align: left;
 body.touch #hint { top: 44%; max-width: 50%; font-size: 12px; text-align: center; }
 body.touch #banner { top: 38%; }
 
+/* ============ v11: HUD LIMPO NO CELULAR (tamanhos proporcionais à altura da tela) ============ */
+body.touch .tbtn { width: 13vh; height: 13vh; min-width: 36px; min-height: 36px; font-size: 5.5vh; border-width: 1.5px; background: rgba(15,25,35,0.35); border-color: rgba(255,255,255,0.28); }
+body.touch .tbtn.big { width: 22vh; height: 22vh; font-size: 9vh; right: 3vw; bottom: 20vh; background: rgba(255,70,85,0.32); }
+body.touch #tb-reload { width: 11vh; height: 11vh; right: calc(3vw + 5.5vh); bottom: 45vh; font-size: 4.5vh; }
+body.touch #tb-swap { width: 11vh; height: 11vh; right: calc(3vw + 5.5vh); bottom: 5vh; font-size: 4.5vh; }
+body.touch #tb-crouch { right: calc(3vw + 25vh); bottom: 4vh; }
+body.touch #tb-jump { right: calc(3vw + 25vh); bottom: 20vh; }
+body.touch #tb-aim { right: calc(3vw + 25vh); bottom: 36vh; }
+body.touch .tbtn.ab { width: 11vh; height: 11vh; font-size: 4.5vh; background: rgba(155,123,255,0.3); }
+body.touch #tb-q { right: calc(3vw + 41vh); bottom: 4vh; }
+body.touch #tb-e { right: calc(3vw + 41vh); bottom: 18vh; }
+body.touch #tb-use { width: 11vh; height: 11vh; font-size: 4.5vh; right: calc(3vw + 41vh); bottom: 32vh; }
+/* menu recolhido no canto */
+body.touch .tbar { top: 2vh; right: 2vw; left: auto; transform: none; margin-top: 0; flex-direction: column; align-items: flex-end; gap: 1.5vh; }
+body.touch .tbar .tbtn.sm { width: 10vh; height: 10vh; font-size: 4.5vh; }
+#tbar-items { display: none; flex-direction: column; gap: 1.5vh; }
+.tbar.open #tbar-items { display: flex; }
+.tbar.open #tb-menu { background: rgba(255,207,90,0.5); }
+body.touch #emote-pop { top: auto; bottom: 30vh; }
+body.touch #emote-pop button { width: 13vh; height: 13vh; font-size: 6vh; }
+/* analógico só aparece quando você encosta */
+body.touch #joy-base { width: 30vh; height: 30vh; margin: -15vh 0 0 -15vh; left: 18vh; top: calc(100% - 20vh); opacity: .22; }
+body.touch #joy-knob { width: 13vh; height: 13vh; }
+body.touch .tz-label { display: none; }
+/* informações compactas */
+body.touch #minimap { width: 24vh; height: 24vh; top: 2vh; left: 2vh; opacity: .85; }
+body.touch #bottom-left { top: calc(28vh); left: 2vh; gap: 1vh; }
+body.touch .stat { min-width: 0; padding: 0.5vh 1.5vh; flex-direction: row; gap: 1vh; align-items: baseline; background: rgba(10,16,22,0.55); }
+body.touch .stat .lbl { font-size: 0; }
+body.touch .stat.hp .lbl::before { content: '❤'; font-size: 3vh; }
+body.touch .stat.armor .lbl::before { content: '🛡'; font-size: 3vh; }
+body.touch .stat span:last-child { font-size: 4.5vh; }
+body.touch #bottom-right { left: 2vh; right: auto; top: 37vh; bottom: auto; padding: 0.5vh 1.5vh; min-width: 0; background: rgba(10,16,22,0.55); text-align: left; }
+body.touch #hud-weapon { display: none; }
+body.touch #hud-ammo { font-size: 4.5vh; }
+body.touch #hud-ammo .sep, body.touch #hud-reserve { font-size: 3vh; }
+body.touch #hud-money { top: 46vh; left: 2vh; font-size: 3.5vh; }
+body.touch #hud-agent { display: none; }
+body.touch #hud-spike { top: 52vh; left: 2vh; font-size: 3vh; }
+body.touch #round-info { display: none; }
+body.touch #topbar { transform: translateX(-50%) scale(0.6); top: 0; }
+body.touch #killfeed { top: 2vh; right: calc(2vw + 12vh); transform: scale(0.7); }
+body.touch #hint { top: 24vh; font-size: 3.2vh; max-width: 46%; opacity: .9; }
+body.touch #banner { top: 26%; }
+body.touch #banner-title { font-size: 9vh; }
+body.touch #banner-sub { font-size: 3.5vh; }
+body.touch #crosshair { transform: scale(0.85); }
+
 </style>
   <!-- PeerJS (WebRTC P2P) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -609,10 +657,13 @@ body.touch #banner { top: 38%; }
     <div class="tbtn ab" id="tb-e">E</div>
     <div class="tbtn sm" id="tb-swap">⇄</div>
     <div class="tbar">
-      <div class="tbtn sm" id="tb-buy">$</div>
-      <div class="tbtn sm" id="tb-score">☰</div>
-      <div class="tbtn sm" id="tb-emote">😀</div>
-      <div class="tbtn sm" id="tb-pause">⏸</div>
+      <div class="tbtn sm" id="tb-menu">☰</div>
+      <div id="tbar-items">
+        <div class="tbtn sm" id="tb-buy">$</div>
+        <div class="tbtn sm" id="tb-score">📋</div>
+        <div class="tbtn sm" id="tb-emote">😀</div>
+        <div class="tbtn sm" id="tb-pause">⏸</div>
+      </div>
     </div>
     <div id="emote-pop" class="hidden">
       <button data-em="dance">💃</button><button data-em="wave">👋</button><button data-em="flex">💪</button><button data-em="spray">🎨</button>
@@ -6838,9 +6889,11 @@ function initTouch() {
     const i = order.indexOf(G.weapon);
     equip(order[(i + 1) % order.length]);
   });
-  tap('tb-buy', () => toggleBuy());
+  tap('tb-menu', () => document.querySelector('.tbar').classList.toggle('open'));
+  const closeMenu = () => document.querySelector('.tbar').classList.remove('open');
+  tap('tb-buy', () => { closeMenu(); toggleBuy(); });
   tap('tb-score', () => { renderScoreboard(); $('scoreboard').classList.remove('hidden'); }, () => $('scoreboard').classList.add('hidden'));
-  tap('tb-pause', () => { G.locked = false; showPause(true); });
+  tap('tb-pause', () => { closeMenu(); G.locked = false; showPause(true); });
   tap('tb-emote', () => $('emote-pop').classList.toggle('hidden'));
   for (const b of document.querySelectorAll('#emote-pop [data-em]')) {
     b.addEventListener('pointerdown', e => {
