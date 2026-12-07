@@ -2,7 +2,9 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Tático FPS — Multiplayer no navegador</title>
   <style>
 /* ============ BASE ============ */
@@ -372,6 +374,81 @@ tr.me td { background: rgba(255,207,90,0.08); }
 .tm-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .tm-btns { margin-top: 8px; }
 
+/* ============ v10: CELULAR ============ */
+#touch-ui { position: fixed; inset: 0; z-index: 15; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#tz-move { position: absolute; left: 0; bottom: 0; width: 42%; height: 62%; }
+#tz-look { position: absolute; right: 0; top: 0; width: 58%; height: 100%; }
+.tz-label { position: absolute; left: 50px; bottom: 26px; font-size: 10px; letter-spacing: 2px; color: rgba(255,255,255,0.25); pointer-events: none; }
+#joy-base { position: fixed; left: 110px; top: calc(100% - 110px); width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.25); pointer-events: none; opacity: .55; }
+#joy-base.on { opacity: 1; margin: 0; transform: translate(-50%, -50%); }
+#joy-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,0.35); border: 2px solid rgba(255,255,255,0.6); transform: translate(-50%,-50%); }
+.tbtn { position: absolute; width: 58px; height: 58px; border-radius: 50%; background: rgba(15,25,35,0.55); border: 2px solid rgba(255,255,255,0.35); color: #fff; font-size: 22px; font-weight: 900; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.tbtn.press, .tbtn.on { background: rgba(255,207,90,0.55); border-color: #ffcf5a; }
+.tbtn.big { width: 84px; height: 84px; font-size: 32px; right: 34px; bottom: 120px; background: rgba(255,70,85,0.45); border-color: rgba(255,70,85,0.9); }
+#tb-aim { right: 128px; bottom: 190px; }
+#tb-jump { right: 130px; bottom: 96px; }
+#tb-crouch { right: 200px; bottom: 40px; }
+#tb-reload { right: 34px; bottom: 214px; }
+#tb-use { right: 200px; bottom: 112px; }
+.tbtn.ab { width: 50px; height: 50px; font-size: 18px; background: rgba(155,123,255,0.4); }
+#tb-q { right: 270px; bottom: 40px; }
+#tb-e { right: 270px; bottom: 100px; }
+.tbtn.sm { width: 44px; height: 44px; font-size: 18px; }
+#tb-swap { right: 34px; bottom: 40px; }
+.tbar { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; margin-top: 86px; }
+.tbar .tbtn { position: static; }
+#emote-pop { position: absolute; top: 150px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; background: rgba(10,16,22,0.9); padding: 8px; border-radius: 30px; }
+#emote-pop button { width: 50px; height: 50px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: #1c2630; font-size: 24px; }
+#rotate-hint { display: none; }
+
+/* HUD reorganizado no celular */
+body.touch #minimap { width: 120px; height: 120px; left: 8px; top: 8px; }
+body.touch #fps-counter { left: 136px; }
+body.touch #bottom-left { left: 8px; bottom: auto; top: 134px; gap: 6px; }
+body.touch .stat { min-width: 58px; padding: 2px 8px; }
+body.touch .stat span:last-child { font-size: 20px; }
+body.touch #hud-money { left: 8px; bottom: auto; top: 186px; font-size: 16px; }
+body.touch #hud-agent, body.touch #hud-spike { left: 8px; bottom: auto; top: 210px; }
+body.touch #bottom-right { right: 8px; bottom: auto; top: 150px; padding: 4px 10px; min-width: 110px; }
+body.touch #hud-ammo { font-size: 24px; }
+body.touch #hud-utils { display: none; }
+body.touch #killfeed { top: 8px; right: 8px; transform: scale(0.85); transform-origin: top right; }
+body.touch #hud-abilities { display: none; }
+body.touch #hint { bottom: auto; top: 64%; font-size: 13px; }
+body.touch #spec-panel { bottom: 8px; transform: translateX(-50%) scale(0.85); }
+body.touch #topbar { transform: translateX(-50%) scale(0.8); transform-origin: top center; top: 4px; }
+body.touch #round-info { top: 66px; font-size: 10px; }
+body.touch #banner-title { font-size: 34px; }
+
+/* telas menores (celular e tablet) */
+@media (max-width: 900px), (max-height: 520px) {
+  .menu-card { width: 94vw; max-width: 420px; max-height: 94vh; overflow-y: auto; padding: 18px; }
+  .logo { font-size: 32px; }
+  .lobby-card { max-height: 95vh; overflow-y: auto; padding: 16px; width: 96vw; }
+  .teams { flex-direction: row; }
+  .team { min-height: 0; padding: 8px; }
+  #agent-cards .agent-card { min-width: 130px; padding: 6px 8px; }
+  .agent-card .ab-line, .agent-card .ad { display: none; }
+  #map-cards .map-card .md { display: none; }
+  .buy-card { max-height: 94vh; padding: 12px; }
+  #buy-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .inv-card { height: 96vh; max-height: 96vh; padding: 12px; }
+  .inv-body { flex-direction: column; overflow-y: auto; }
+  .inv-left { width: 100%; flex-direction: row; flex-wrap: wrap; overflow: visible; }
+  .pv-box { width: 220px; }
+  #pv-canvas { height: 240px; }
+  .inv-right { overflow: visible; }
+  .settings-card, .pause-card, .end-card, .trade-card { max-height: 94vh; overflow-y: auto; }
+  .sb-card { transform: scale(0.85); }
+}
+@media (orientation: portrait) and (max-width: 900px) {
+  body.touch.ingame #rotate-hint { display: flex; position: fixed; inset: 0; z-index: 200; background: #0d1117; color: #fff; align-items: center; justify-content: center; text-align: center; font-size: 22px; font-weight: 800; line-height: 1.6; }
+}
+
+body.touch #bottom-right { left: 8px; right: auto; top: 232px; text-align: left; }
+body.touch #hint { top: 44%; max-width: 50%; font-size: 12px; text-align: center; }
+body.touch #banner { top: 38%; }
+
 </style>
   <!-- PeerJS (WebRTC P2P) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -518,6 +595,31 @@ tr.me td { background: rgba(255,207,90,0.08); }
     <div id="click-to-play" class="hidden">Clique para jogar</div>
   </div>
 
+  <!-- ===================== CONTROLES DE CELULAR ===================== -->
+  <div id="touch-ui" class="hidden">
+    <div id="tz-move"><div id="joy-base"><div id="joy-knob"></div></div><div class="tz-label">MOVER</div></div>
+    <div id="tz-look"></div>
+    <div class="tbtn big" id="tb-fire">🔫</div>
+    <div class="tbtn" id="tb-aim">◎</div>
+    <div class="tbtn" id="tb-jump">⤒</div>
+    <div class="tbtn" id="tb-crouch">⤓</div>
+    <div class="tbtn" id="tb-reload">R</div>
+    <div class="tbtn" id="tb-use">✋</div>
+    <div class="tbtn ab" id="tb-q">Q</div>
+    <div class="tbtn ab" id="tb-e">E</div>
+    <div class="tbtn sm" id="tb-swap">⇄</div>
+    <div class="tbar">
+      <div class="tbtn sm" id="tb-buy">$</div>
+      <div class="tbtn sm" id="tb-score">☰</div>
+      <div class="tbtn sm" id="tb-emote">😀</div>
+      <div class="tbtn sm" id="tb-pause">⏸</div>
+    </div>
+    <div id="emote-pop" class="hidden">
+      <button data-em="dance">💃</button><button data-em="wave">👋</button><button data-em="flex">💪</button><button data-em="spray">🎨</button>
+    </div>
+  </div>
+  <div id="rotate-hint">📱↻<br>Gire o celular para jogar na horizontal</div>
+
   <!-- ===================== LOJA ===================== -->
   <div id="buy-menu" class="hidden">
     <div class="buy-card">
@@ -567,6 +669,8 @@ tr.me td { background: rgba(255,207,90,0.08); }
       <div class="set-row"><label>Mostrar FPS</label><input type="checkbox" id="s-showFps"></div>
       <div class="set-row"><label>Voz do narrador</label><input type="checkbox" id="s-voice"></div>
       <div class="set-row"><label>Balanço da câmera ao andar</label><input type="checkbox" id="s-bob"></div>
+      <div class="set-row"><label>Controles de toque (celular)</label>
+        <select id="s-touch"><option value="auto">Automático</option><option value="on">Ligado</option><option value="off">Desligado</option></select></div>
       <div class="set-row"><label>Tela cheia ao jogar <small class="tiny">(impede o Ctrl+W de fechar o jogo)</small></label><input type="checkbox" id="s-fullscreen"></div>
       <h3>Teclas <small class="tiny">(clique e aperte a tecla nova · Esc cancela)</small></h3>
       <div id="binds"></div>
@@ -3282,7 +3386,7 @@ const audio = new AudioSys();
 // CONFIGURAÇÕES (salvas no navegador)
 // =====================================================================
 const SKEY = 'taticofps_settings';
-const DEFAULTS = { quality: 'medio', showFps: false, voice: true, bob: true, fullscreen: true, sens: 1.0, volume: 0.6, fov: 78, chColor: '#00ff88', chLen: 6, chGap: 4, chThick: 2, chDot: false, chOutline: true };
+const DEFAULTS = { quality: 'medio', showFps: false, voice: true, bob: true, fullscreen: true, touch: 'auto', sens: 1.0, volume: 0.6, fov: 78, chColor: '#00ff88', chLen: 6, chGap: 4, chThick: 2, chDot: false, chOutline: true };
 let settings = { ...DEFAULTS };
 try { settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SKEY) || '{}') }; } catch (_) { /* ignore */ }
 // ---------- Teclas (remapeáveis) ----------
@@ -4335,6 +4439,8 @@ function updateHUD() {
   if (G.me.alive) {
     const nd = nearestDrop();
     if (G.planting) hint = '';
+    else if (TOUCH.on && canPlant()) hint = 'Segure o botão ✋ para plantar a Spike';
+    else if (TOUCH.on && canDefuse()) hint = 'Segure o botão ✋ para desarmar a Spike';
     else if (canPlant()) hint = `Segure ${keyName(bind('use'))} para plantar a Spike`;
     else if (canDefuse()) hint = `Segure ${keyName(bind('use'))} para desarmar a Spike`;
     else if (nd) hint = `${keyName(bind('use'))} para pegar: ${WEAPONS[nd.userData.w].name}`;
@@ -4377,7 +4483,7 @@ function updateHUD() {
   $('ads-overlay').classList.toggle('hidden', !adsOn);
   if (adsOn) $('ads-overlay').className = sw.sight === 'red' ? 'red' : 'holo';
   $('crosshair').style.display = (G.scoped || !G.me.alive) ? 'none' : '';
-  $('click-to-play').classList.toggle('hidden', G.locked || G.paused || G.buyOpen || G.settingsOpen || G.endOpen || G.invOpen);
+  $('click-to-play').classList.toggle('hidden', TOUCH.on || G.locked || G.paused || G.buyOpen || G.settingsOpen || G.endOpen || G.invOpen);
 }
 
 // ---------- Loja ----------
@@ -4556,6 +4662,7 @@ function openSettings() {
   $('s-voice').checked = settings.voice;
   $('s-bob').checked = settings.bob;
   $('s-fullscreen').checked = settings.fullscreen;
+  $('s-touch').value = settings.touch;
   renderBinds();
   $('s-chDot').checked = settings.chDot;
   $('s-chOutline').checked = settings.chOutline;
@@ -4612,6 +4719,7 @@ function bindSettings() {
   $('s-showFps').addEventListener('change', e => { settings.showFps = e.target.checked; applySettings(); });
   $('s-voice').addEventListener('change', e => { settings.voice = e.target.checked; applySettings(); });
   $('s-bob').addEventListener('change', e => { settings.bob = e.target.checked; applySettings(); });
+  $('s-touch').addEventListener('change', e => { settings.touch = e.target.value; saveSettings(); TOUCH.on = detectTouch(); document.body.classList.toggle('touch', TOUCH.on); if (G.inMatch) setTouchUI(TOUCH.on); });
   $('s-fullscreen').addEventListener('change', e => { settings.fullscreen = e.target.checked; saveSettings(); if (!e.target.checked) leaveFullscreen(); });
   $('btn-reset-binds').addEventListener('click', () => { settings.binds = { ...DEFAULT_BINDS }; saveSettings(); renderBinds(); });
   $('s-chDot').addEventListener('change', e => { settings.chDot = e.target.checked; applySettings(); });
@@ -4701,6 +4809,7 @@ function enterMatch() {
   $('hud').classList.remove('hidden');
   G.me.alive = false;
   G.deadAt = now() - 10;
+  setTouchUI(TOUCH.on);
   lockPointer();
 }
 
@@ -4726,6 +4835,8 @@ function exitMatchView() {
   for (const r of G.remotes.values()) { r.alive = false; r.group.visible = false; }
   if (document.pointerLockElement) document.exitPointerLock();
   leaveFullscreen();
+  setTouchUI(false);
+  if (TOUCH.on) G.locked = false;
 }
 
 // Tela cheia + trava do teclado: no Chrome/Edge isso faz o Ctrl+W (e outros atalhos)
@@ -4746,6 +4857,7 @@ function leaveFullscreen() {
 function lockPointer() {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   enterFullscreenLock();
+  if (TOUCH.on) { G.locked = true; showPause(false); return; } // celular não tem "trava do mouse"
   try {
     const p = renderer.domElement.requestPointerLock();
     if (p && p.catch) p.catch(() => { /* precisa de clique */ });
@@ -5432,16 +5544,24 @@ function updateMovement(dt) {
   // na fase de compra dá pra andar dentro da base: as barreiras seguram todo mundo
   const frozen = !s || s.phase === 'over' || !!G.planting || G.endOpen;
   const t = now();
-  const crouching = down('crouch');
+  const crouching = down('crouch') || TOUCH.crouch;
   me.crouchT = clamp(me.crouchT + (crouching ? 1 : -1) * dt * 9, 0, 1);
-  const walking = down('walk');
+  let walking = down('walk');
 
   let fx = 0, fz = 0;
+  let touchMag = 1;
   if (G.locked && !frozen) {
     if (down('forward')) fz += 1;
     if (down('back')) fz -= 1;
     if (down('left')) fx -= 1;
     if (down('right')) fx += 1;
+    // celular: analógico virtual (empurrar pouco = andar em silêncio)
+    if (TOUCH.on && TOUCH.move.id !== null) {
+      fx = TOUCH.move.x; fz = -TOUCH.move.y;
+      touchMag = Math.min(1, Math.hypot(fx, fz));
+      if (touchMag < 0.15) { fx = 0; fz = 0; }
+      if (touchMag < 0.6) walking = true;
+    }
   }
   G.strafe = fx;
   const sinY = Math.sin(me.yaw), cosY = Math.cos(me.yaw);
@@ -6165,7 +6285,7 @@ function initPreview() {
   scene.remove(PV.model.group); scene.remove(PV.model.marker);
   PV.scene.add(PV.model.group);
   // girar arrastando
-  cv.addEventListener('pointerdown', e => { PV.drag = e.clientX; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointerdown', e => { PV.drag = e.clientX; try { cv.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } });
   cv.addEventListener('pointermove', e => { if (PV.drag === null) return; const dx = e.clientX - PV.drag; PV.drag = e.clientX; PV.angle += dx * 0.012; PV.vel = dx * 0.012; });
   cv.addEventListener('pointerup', () => { PV.drag = null; });
 }
@@ -6604,10 +6724,143 @@ function onTrade(m) {
   }
 }
 
+
+// =====================================================================
+// CONTROLES DE CELULAR (toque)
+// =====================================================================
+const TOUCH = {
+  on: false, crouch: false,
+  move: { id: null, x: 0, y: 0, cx: 0, cy: 0 },
+  look: { id: null, x: 0, y: 0 },
+  fireId: null,
+};
+function detectTouch() {
+  if (settings.touch === 'on') return true;
+  if (settings.touch === 'off') return false;
+  return (window.matchMedia && matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0 && window.innerWidth < 1100);
+}
+function setTouchUI(show) {
+  $('touch-ui').classList.toggle('hidden', !show);
+  document.body.classList.toggle('touch', TOUCH.on);
+  document.body.classList.toggle('ingame', !!show);
+}
+function lookBy(dx, dy) {
+  if (!G.me.alive) return;
+  let s = 0.0042 * settings.sens;
+  if (G.scoped && WEAPONS[G.weapon] && WEAPONS[G.weapon].zoomFov) s *= WEAPONS[G.weapon].zoomFov / settings.fov;
+  G.me.yaw -= dx * s;
+  G.me.pitch = clamp(G.me.pitch - dy * s, -1.5, 1.5);
+}
+function holdKey(action, on) { G.keys[bind(action)] = on; }
+
+function initTouch() {
+  TOUCH.on = detectTouch();
+  document.body.classList.toggle('touch', TOUCH.on);
+  const ui = $('touch-ui');
+  const knob = $('joy-knob'), base = $('joy-base');
+  const R = 55;
+  // analógico (lado esquerdo): aparece onde o dedo encosta
+  $('tz-move').addEventListener('pointerdown', e => {
+    if (TOUCH.move.id !== null) return;
+    audio.init();
+    TOUCH.move.id = e.pointerId; TOUCH.move.cx = e.clientX; TOUCH.move.cy = e.clientY;
+    base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px';
+    base.classList.add('on'); knob.style.transform = 'translate(-50%,-50%)';
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  });
+  $('tz-move').addEventListener('pointermove', e => {
+    if (e.pointerId !== TOUCH.move.id) return;
+    let dx = e.clientX - TOUCH.move.cx, dy = e.clientY - TOUCH.move.cy;
+    const d = Math.hypot(dx, dy);
+    if (d > R) { dx *= R / d; dy *= R / d; }
+    TOUCH.move.x = dx / R; TOUCH.move.y = dy / R;
+    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  });
+  const endMove = e => {
+    if (e.pointerId !== TOUCH.move.id) return;
+    TOUCH.move.id = null; TOUCH.move.x = TOUCH.move.y = 0;
+    base.classList.remove('on');
+  };
+  $('tz-move').addEventListener('pointerup', endMove);
+  $('tz-move').addEventListener('pointercancel', endMove);
+
+  // mirar arrastando (lado direito); tocar quando morto troca quem você assiste
+  $('tz-look').addEventListener('pointerdown', e => {
+    audio.init();
+    if (!G.me.alive) { cycleSpectate(); return; }
+    TOUCH.look.id = e.pointerId; TOUCH.look.x = e.clientX; TOUCH.look.y = e.clientY;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  });
+  $('tz-look').addEventListener('pointermove', e => {
+    if (e.pointerId !== TOUCH.look.id) return;
+    lookBy(e.clientX - TOUCH.look.x, e.clientY - TOUCH.look.y);
+    TOUCH.look.x = e.clientX; TOUCH.look.y = e.clientY;
+  });
+  const endLook = e => { if (e.pointerId === TOUCH.look.id) TOUCH.look.id = null; };
+  $('tz-look').addEventListener('pointerup', endLook);
+  $('tz-look').addEventListener('pointercancel', endLook);
+
+  // botão de atirar: segura pra atirar e arrasta pra mirar ao mesmo tempo
+  const fire = $('tb-fire');
+  let fx = 0, fy = 0;
+  fire.addEventListener('pointerdown', e => {
+    audio.init(); e.stopPropagation();
+    TOUCH.fireId = e.pointerId; fx = e.clientX; fy = e.clientY;
+    try { fire.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (!G.me.alive) { cycleSpectate(); return; }
+    G.mouseDown = true;
+  });
+  fire.addEventListener('pointermove', e => {
+    if (e.pointerId !== TOUCH.fireId) return;
+    lookBy(e.clientX - fx, e.clientY - fy); fx = e.clientX; fy = e.clientY;
+  });
+  const endFire = e => { if (e.pointerId !== TOUCH.fireId) return; TOUCH.fireId = null; G.mouseDown = false; G.triggerHeld = false; };
+  fire.addEventListener('pointerup', endFire);
+  fire.addEventListener('pointercancel', endFire);
+
+  // botões simples (toque)
+  const tap = (id, fn, up) => {
+    const el = $(id);
+    el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); audio.init(); el.classList.add('press'); fn(e); });
+    const off = e => { el.classList.remove('press'); if (up) up(e); };
+    el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+  };
+  tap('tb-jump', () => { if (!G.me.alive) { G.specThird = !G.specThird; return; } G.jumpBuffer = now() + 0.12; });
+  tap('tb-crouch', () => { TOUCH.crouch = !TOUCH.crouch; $('tb-crouch').classList.toggle('on', TOUCH.crouch); });
+  tap('tb-aim', () => { if (G.weapon === 'knife') knifeAttack(now(), true); else toggleScope(); });
+  tap('tb-reload', () => startReload());
+  tap('tb-use', () => { holdKey('use', true); if (!tryStartAction()) tryPickup(); }, () => { holdKey('use', false); stopAction(); });
+  tap('tb-q', () => useAbility('q'));
+  tap('tb-e', () => useAbility('e'));
+  tap('tb-swap', () => {
+    if (!G.me.alive) return;
+    const order = [G.inv.primary, G.inv.secondary, 'knife', hasWeapon('smoke') ? 'smoke' : null, hasWeapon('flash') ? 'flash' : null].filter(Boolean);
+    const i = order.indexOf(G.weapon);
+    equip(order[(i + 1) % order.length]);
+  });
+  tap('tb-buy', () => toggleBuy());
+  tap('tb-score', () => { renderScoreboard(); $('scoreboard').classList.remove('hidden'); }, () => $('scoreboard').classList.add('hidden'));
+  tap('tb-pause', () => { G.locked = false; showPause(true); });
+  tap('tb-emote', () => $('emote-pop').classList.toggle('hidden'));
+  for (const b of document.querySelectorAll('#emote-pop [data-em]')) {
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const k = b.dataset.em;
+      if (k === 'spray') doSpray(); else doEmote(k);
+      $('emote-pop').classList.add('hidden');
+    });
+  }
+  // impede zoom/rolagem do navegador durante o jogo
+  ui.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  ui.addEventListener('contextmenu', e => e.preventDefault());
+}
+
 // =====================================================================
 // INICIALIZAÇÃO
 // =====================================================================
 function init() {
+  initTouch();
+  if (TOUCH.on && !localStorage.getItem(SKEY)) { settings.quality = 'baixo'; settings.fov = 70; }
   bindSettings();
   applySettings();
 

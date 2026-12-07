@@ -20,6 +20,7 @@ FPS 3D estilo Valorant/CS:GO feito com **Three.js** + **PeerJS (WebRTC)**. Roda 
 | `audio.js` | Sons procedurais com a Web Audio API |
 | `agents.js` | Classes e habilidades |
 | `skins.js` | Caixas de skin e skins |
+| `progress.js` | Nível, XP e conquistas |
 
 ## Publicar no GitHub Pages
 1. Crie um repositório **público** em https://github.com/new (ex.: `tatico-fps`).
@@ -40,8 +41,8 @@ WASD mover · Espaço pular · Shift andar em silêncio · **C** (ou Ctrl) agach
 - **Iniciador:** Q Clarão Guiado (flash onde você mira, $200) · E Pulso Radar (revela inimigos a 25 m por 4 s, recarga de 40 s)
 - **Rastreador:** Q Flecha Sônica (revela inimigos a 12 m de onde a flecha cair, $150) · E Munição Extra (recarrega tudo na hora, recarga de 45 s)
 
-## Mapa
-Mapa "Deserto", com layout inspirado na Dust 2: Long A, Catwalk, Meio, Túneis e os sites A e B. Na fase de compra, barreiras seguram cada time na sua base.
+## Mapas
+O host escolhe no lobby: **Deserto** (layout inspirado na Dust 2), **Templo** (compacto, com pátio central) e **Vila** (bases em cantos opostos). Na fase de compra, barreiras seguram cada time na sua base.
 
 > Prefira **C** para agachar: Ctrl+W fecha a aba no navegador (o jogo pede confirmação antes de sair).
 
@@ -53,3 +54,12 @@ Mapa "Deserto", com layout inspirado na Dust 2: Long A, Catwalk, Meio, Túneis e
 
 ## Se alguém não conseguir conectar
 Algumas redes (4G de operadora, redes corporativas) bloqueiam conexão P2P direta. Nesse caso, adicione um servidor **TURN** na lista `ICE_SERVERS` em `network.js` (o Metered.ca e o Twilio têm planos gratuitos).
+
+## Progressão
+XP por abate, round vencido, plantar, desarmar e fim de partida. Cada nível novo dá +1 caixa, e cada uma das 9 conquistas (ACE, Clutch, Ninja...) também dá +1 caixa. No fim da partida aparecem MVP, ADR, HS% e o melhor round de cada jogador. O menu tem um Treino de Mira para jogar sozinho, e o host pode embaralhar os times no lobby.
+
+## Visual do personagem
+A Caixa de Visual tem chapéus, máscaras, óculos e roupas, e os outros jogadores veem o seu boneco com eles. O time inimigo não vê a sua classe, e o mesmo time não pode repetir agente.
+
+## Teclas e Ctrl+W
+Dá pra trocar todas as teclas em **Configurações → Teclas**. Com a opção **Tela cheia ao jogar** ligada, no Chrome e no Edge o Ctrl+W não fecha mais o jogo. Para sair da tela cheia, segure Esc.
