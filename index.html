@@ -509,6 +509,17 @@ body.touch #crosshair { transform: scale(0.85); }
 body.touch #hud, body.touch #touch-ui { left: env(safe-area-inset-left); right: env(safe-area-inset-right); }
 html, body { background: #0d1117; }
 
+/* ============ v13: SALVAR / RECUPERAR ============ */
+#save-modal { position: fixed; inset: 0; z-index: 65; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.65); }
+.save-card { width: 560px; max-width: 95vw; max-height: 92vh; overflow-y: auto; background: #0f1923; border: 1px solid #2f3b46; border-radius: 6px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+.save-card h2 { letter-spacing: 3px; }
+.save-card h3 { font-size: 13px; letter-spacing: 2px; color: #9aa4ad; margin-top: 6px; }
+.save-card .tiny { text-align: left; line-height: 1.5; }
+.save-card textarea { width: 100%; height: 70px; background: #0b1218; color: #9cf59c; border: 1px solid #2a3540; border-radius: 4px; padding: 8px; font-family: monospace; font-size: 11px; resize: none; user-select: text; -webkit-user-select: text; }
+#save-summary { display: flex; gap: 8px; flex-wrap: wrap; }
+#save-summary span { background: #141c24; border-radius: 4px; padding: 6px 10px; font-size: 13px; font-weight: 700; }
+.file-btn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+
 </style>
   <!-- PeerJS (WebRTC P2P) -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -545,6 +556,7 @@ html, body { background: #0d1117; }
         <button id="btn-settings-menu" class="btn ghost grow">⚙ Config / Mira</button>
       </div>
       <button id="btn-training" class="btn ghost">🎯 Treino de Mira (sozinho)</button>
+      <button id="btn-save-menu" class="btn ghost">💾 Salvar / recuperar minhas skins</button>
       <p id="menu-status" class="status"></p>
       <div id="ios-tip" class="hidden">
         <b>📱 Jogar em tela cheia no iPhone:</b> no Safari toque em <b>Compartilhar ⬆️ → Adicionar à Tela de Início</b> e abra o jogo pelo ícone. Assim as barras do navegador somem.
@@ -720,6 +732,7 @@ html, body { background: #0d1117; }
       <button id="btn-settings-pause" class="btn">Configurações / Mira</button>
       <button id="btn-copy-link2" class="btn">Copiar link da sala</button>
       <button id="btn-inventory-pause" class="btn">🎁 Caixas &amp; Skins</button>
+      <button id="btn-save-pause" class="btn">💾 Salvar progresso</button>
       <button id="btn-leave" class="btn danger">Sair da partida</button>
     </div>
   </div>
@@ -766,6 +779,7 @@ html, body { background: #0d1117; }
           <button class="btn small" data-page="trade">🔄 Trocas</button>
         </div>
         <div id="inv-cases"></div>
+        <button id="btn-save-inv" class="btn small">💾 Salvar</button>
         <button id="btn-close-inv" class="btn small">Fechar</button>
       </div>
       <div class="inv-body">
@@ -822,6 +836,30 @@ html, body { background: #0d1117; }
   </div>
 
   <div id="toast" class="hidden"></div>
+
+  <!-- ===================== SALVAR / RECUPERAR PROGRESSO ===================== -->
+  <div id="save-modal" class="hidden">
+    <div class="save-card">
+      <h2>💾 SEU PROGRESSO</h2>
+      <p class="tiny">As skins, caixas, nível e conquistas ficam guardados <b>neste navegador</b>. Se você trocar de navegador ou de celular, abrir pelo ícone da Tela de Início ou limpar os dados, eles não vão junto. Guarde o <b>código</b> abaixo para recuperar tudo em qualquer lugar.</p>
+      <div id="save-summary"></div>
+      <h3>1) Guardar</h3>
+      <textarea id="save-code" readonly></textarea>
+      <div class="row">
+        <button id="btn-save-copy" class="btn primary grow">📋 Copiar código</button>
+        <button id="btn-save-file" class="btn grow">⬇️ Baixar arquivo</button>
+      </div>
+      <p class="tiny">Dica: cole o código numa conversa sua no WhatsApp ("mensagem para mim") pra nunca perder.</p>
+      <h3>2) Recuperar</h3>
+      <textarea id="load-code" placeholder="Cole aqui o código que você guardou (começa com TFPS)"></textarea>
+      <div class="row">
+        <button id="btn-load-code" class="btn primary grow">♻️ Recuperar com o código</button>
+        <label class="btn grow file-btn">📂 Abrir arquivo<input type="file" id="load-file" accept=".txt,.tfps,text/plain" hidden></label>
+      </div>
+      <p id="save-status" class="status"></p>
+      <button id="btn-save-close" class="btn">Fechar</button>
+    </div>
+  </div>
 
   <!-- ===================== PROPOSTA DE TROCA ===================== -->
   <div id="trade-modal" class="hidden">
@@ -5284,6 +5322,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.code === 'Escape') {
     if (G.settingsOpen) { closeSettings(); return; }
+    if (!$('save-modal').classList.contains('hidden')) { $('save-modal').classList.add('hidden'); return; }
     if (G.invOpen) { closeInventory(); return; }
     if (G.buyOpen) { closeBuy(); return; }
     // em tela cheia com o teclado travado o Esc chega pro jogo: abre a pausa
@@ -6924,11 +6963,111 @@ function initTouch() {
   ui.addEventListener('contextmenu', e => e.preventDefault());
 }
 
+
+// =====================================================================
+// SALVAR / RECUPERAR PROGRESSO (código de backup)
+// =====================================================================
+async function b64FromBytes(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function bytesFromB64(b64) { b64 = b64.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '='; const s = atob(b64); const out = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }
+async function pipeBytes(bytes, stream) {
+  const res = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+  return new Uint8Array(await res.arrayBuffer());
+}
+async function makeSaveCode() {
+  const data = { v: 1, t: Date.now(), name: G.name || ($('inp-name') && $('inp-name').value) || '', inv: G.skinInv, prog: G.prog, agent: G.agent };
+  const json = new TextEncoder().encode(JSON.stringify(data));
+  if (window.CompressionStream) {
+    try { return 'TFPS1z' + await b64FromBytes(await pipeBytes(json, new CompressionStream('deflate-raw'))); } catch (_) { /* usa sem compressão */ }
+  }
+  return 'TFPS1j' + await b64FromBytes(json);
+}
+async function readSaveCode(code) {
+  code = String(code || '').replace(/\s+/g, '');
+  if (!code.startsWith('TFPS1')) throw new Error('Esse código não é do Tático FPS.');
+  const kind = code[5], body = code.slice(6);
+  let bytes = bytesFromB64(body);
+  if (kind === 'z') {
+    if (!window.DecompressionStream) throw new Error('Este navegador é antigo demais para ler o código. Atualize o navegador.');
+    bytes = await pipeBytes(bytes, new DecompressionStream('deflate-raw'));
+  }
+  const data = JSON.parse(new TextDecoder().decode(bytes));
+  if (!data || !data.inv || !data.prog) throw new Error('Código incompleto.');
+  return data;
+}
+// junta o que está salvo aqui com o que veio do código (nunca perde nada)
+function mergeSave(data) {
+  const inv = G.skinInv, inc = data.inv;
+  const before = inv.owned.length;
+  for (const id of inc.owned || []) if (itemById(id) && !inv.owned.includes(id)) inv.owned.push(id);
+  inv.equipped = { ...inv.equipped, ...(inc.equipped || {}) };
+  inv.cases = Math.max(inv.cases | 0, inc.cases | 0);
+  inv.kills = Math.max(inv.kills | 0, inc.kills | 0);
+  const p = G.prog, q = data.prog;
+  if ((q.level | 0) > p.level || ((q.level | 0) === p.level && (q.xp | 0) > p.xp)) { p.level = q.level | 0; p.xp = q.xp | 0; }
+  p.ach = { ...(q.ach || {}), ...p.ach };
+  for (const k of ['matches', 'wins', 'kills', 'bestTraining']) p[k] = Math.max(p[k] | 0, q[k] | 0);
+  if (data.agent && AGENTS[data.agent]) G.agent = data.agent;
+  if (data.name && !$('inp-name').value) { $('inp-name').value = data.name; try { localStorage.setItem('taticofps_name', data.name); } catch (_) { /* ignore */ } }
+  saveInventory(inv); saveProgress(p);
+  if (G.net && G.net.sendToHost) G.net.sendToHost({ t: 'skins', skins: inv.equipped });
+  updateLevelBadge();
+  return inv.owned.length - before;
+}
+async function openSaveModal() {
+  $('save-modal').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  $('save-status').textContent = '';
+  $('load-code').value = '';
+  const skins = G.skinInv.owned.filter(id => { const it = itemById(id); return it && it.slot !== 'spray'; }).length;
+  $('save-summary').innerHTML = `<span>🎨 ${skins} skins/itens</span><span>🎁 ${G.skinInv.cases} caixas</span><span>⭐ Nível ${G.prog.level}</span><span>🏆 ${Object.keys(G.prog.ach).length} conquistas</span>`;
+  $('save-code').value = 'gerando…';
+  $('save-code').value = await makeSaveCode();
+}
+async function loadFromCode(code) {
+  const st = $('save-status');
+  try {
+    const data = await readSaveCode(code);
+    const added = mergeSave(data);
+    st.textContent = `✅ Progresso recuperado! ${added} item(ns) novo(s) voltaram pro inventário.`;
+    audio.levelUp && audio.levelUp();
+    $('save-code').value = await makeSaveCode();
+    if (G.invOpen) { updatePreview(); renderInventory(); }
+  } catch (e) {
+    st.textContent = '❌ ' + (e.message || 'Código inválido.');
+  }
+}
+function initSaveUI() {
+  for (const id of ['btn-save-menu', 'btn-save-pause', 'btn-save-inv']) $(id).addEventListener('click', openSaveModal);
+  $('btn-save-close').addEventListener('click', () => $('save-modal').classList.add('hidden'));
+  $('btn-save-copy').addEventListener('click', async () => {
+    const code = $('save-code').value;
+    try { await navigator.clipboard.writeText(code); $('save-status').textContent = '📋 Código copiado! Guarde ele num lugar seguro.'; }
+    catch (_) { $('save-code').select(); document.execCommand && document.execCommand('copy'); $('save-status').textContent = '📋 Selecionei o código: copie e guarde.'; }
+  });
+  $('btn-save-file').addEventListener('click', () => {
+    const blob = new Blob([$('save-code').value], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `tatico-fps-progresso-${(G.name || 'jogador').replace(/[^\w-]+/g, '')}.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  $('btn-load-code').addEventListener('click', () => loadFromCode($('load-code').value));
+  $('load-file').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadFromCode(await f.text());
+    e.target.value = '';
+  });
+  // pede pro navegador não apagar os dados do jogo sozinho
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { /* ignore */ }
+}
+
 // =====================================================================
 // INICIALIZAÇÃO
 // =====================================================================
 function init() {
   initTouch();
+  initSaveUI();
   // iPhone/iPad no Safari não deixa site ficar em tela cheia: só instalando na Tela de Início
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches);
